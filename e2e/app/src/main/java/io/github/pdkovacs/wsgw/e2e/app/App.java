@@ -1,6 +1,10 @@
 package io.github.pdkovacs.wsgw.e2e.app;
 
 import io.github.pdkovacs.wsgw.e2e.app.conntrack.WsConnectionsFactory;
+import io.github.pdkovacs.wsgw.e2e.app.routehandlers.BulkMessagesServlet;
+import io.github.pdkovacs.wsgw.e2e.app.routehandlers.ConnectCallbackServlet;
+import io.github.pdkovacs.wsgw.e2e.app.routehandlers.DisconnectCallbackServlet;
+import io.github.pdkovacs.wsgw.e2e.app.routehandlers.Monitoring;
 import io.github.pdkovacs.wsgw.e2e.app.service.MessageSender;
 import io.github.pdkovacs.wsgw.e2e.app.service.WsgwClient;
 import io.github.pdkovacs.wsgw.e2e.common.E2eAppPaths;
@@ -29,12 +33,14 @@ public class App {
 
     private final Config config;
     private final HttpClient httpClient;
+    private final MeterRegistry meterRegistry;
 
     private Tomcat tomcat;
     private MessageSender messageSender;
 
     public App(Config config, MeterRegistry meterRegistry) {
         this.config = config;
+        this.meterRegistry = meterRegistry;
         // Iter 2: flip to HTTP_2 when h2c parity is wired up.
         this.httpClient = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
@@ -70,11 +76,21 @@ public class App {
         addFilter(ctx, authnFilter, "/*");
 
         bindApiRoutes(config, ctx);
+        
+        var wsConnections = WsConnectionsFactory.wsConnections(config);
+        var monitoring = Monitoring.micrometer(meterRegistry);
+
+        var connectCallbackServlet = new ConnectCallbackServlet(wsConnections, monitoring.incConnectRequestCounter());
+        Tomcat.addServlet(ctx, "connect-callback", connectCallbackServlet);
+        var disconnectCallbackServlet = new DisconnectCallbackServlet(monitoring.incDisconnectRequestCounter());
+        Tomcat.addServlet(ctx, "disconnect-callback", disconnectCallbackServlet);
 
         messageSender = new MessageSender(
-                WsConnectionsFactory.wsConnections(config),
-                new WsgwClient(httpClient, config.getWsgwServer()));
-        Tomcat.addServlet(ctx, "messages-in-bulk", new BulkMessagesServlet(messageSender))
+                wsConnections,
+                new WsgwClient(httpClient, config.getWsgwServer()),
+                MessageSender.Monitoring.micrometer(meterRegistry));
+        var bulkMessageSendService = new BulkMessagesServlet(messageSender, monitoring.incMessageRequestCounter());
+        Tomcat.addServlet(ctx, "messages-in-bulk", bulkMessageSendService)
                 .addMapping(E2eAppPaths.BULK_SEND_MESSAGES);
 
         // unknown paths get 401 instead of 404, so an unauthenticated caller can't tell which paths exist
