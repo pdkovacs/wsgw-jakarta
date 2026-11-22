@@ -1,4 +1,4 @@
-package io.github.pdkovacs.wsgw.e2e.app;
+package io.github.pdkovacs.wsgw.e2e.app.routehandlers;
 
 import com.fasterxml.jackson.core.JacksonException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -12,6 +12,7 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.function.BiConsumer;
 
 public class BulkMessagesServlet extends HttpServlet {
 
@@ -21,9 +22,11 @@ public class BulkMessagesServlet extends HttpServlet {
     };
 
     private final MessageSender messageSender;
+    private final BiConsumer<Integer, String> incMessageRequestCounter;
 
-    public BulkMessagesServlet(MessageSender messageSender) {
+    public BulkMessagesServlet(MessageSender messageSender, BiConsumer<Integer, String> incMessageRequestCounter) {
         this.messageSender = messageSender;
+        this.incMessageRequestCounter = incMessageRequestCounter;
     }
 
     @Override
@@ -35,10 +38,12 @@ public class BulkMessagesServlet extends HttpServlet {
             resp.sendError(HttpServletResponse.SC_BAD_REQUEST, "body should be a JSON array of messages");
             return;
         }
-        if (messages == null) { // a literal "null" body
-            resp.sendError(HttpServletResponse.SC_BAD_REQUEST, "body should be a JSON array of messages");
+        if (messages == null || messages.isEmpty()) { // a literal "null" body
+            resp.sendError(HttpServletResponse.SC_BAD_REQUEST, "body should be a non-empty JSON array of messages");
             return;
         }
+
+        incMessageRequestCounter.accept(messages.size(), messages.getFirst().runId());
 
         try {
             messageSender.sendAll(messages);
