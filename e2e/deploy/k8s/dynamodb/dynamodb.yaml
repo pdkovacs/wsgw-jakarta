@@ -1,0 +1,48 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dynamodb-local
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: dynamodb-local
+  template:
+    metadata:
+      labels:
+        app: dynamodb-local
+    spec:
+      containers:
+        - name: dynamodb
+          image: amazon/dynamodb-local:latest
+          imagePullPolicy: IfNotPresent
+          # In memory: tracked connections don't outlive the apps that hold them, so there is
+          # nothing to persist. The table is gone with the pod; `task e2e:k8s:dynamodb` recreates it.
+          command: ["java", "-jar", "DynamoDBLocal.jar", "-sharedDb", "-inMemory"]
+          ports:
+            - containerPort: 8000
+          readinessProbe:
+            tcpSocket:
+              port: 8000
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "100m"
+            limits:
+              memory: "2048Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dynamodb-local
+  labels:
+    app: dynamodb-local
+spec:
+  type: ClusterIP
+  ports:
+    - port: 8000
+      targetPort: 8000
+  selector:
+    app: dynamodb-local

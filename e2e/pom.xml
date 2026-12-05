@@ -27,6 +27,9 @@
         <!-- What the Quarkus BOM resolves today, so dropping that BOM doesn't also change Jackson.
              Here, not in the root: the gateway gets Jackson only transitively. -->
         <jackson.version>2.21.2</jackson.version>
+        <!-- e2e-app's connection-tracking backends -->
+        <aws-sdk.version>2.60.0</aws-sdk.version>
+        <lettuce.version>7.9.0.RELEASE</lettuce.version>
 
         <!--
             Shared e2e configuration. quarkus-app's pom exports these to surefire/failsafe
@@ -51,6 +54,18 @@
                 <version>${jackson.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>software.amazon.awssdk</groupId>
+                <artifactId>bom</artifactId>
+                <version>${aws-sdk.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>io.lettuce</groupId>
+                <artifactId>lettuce-core</artifactId>
+                <version>${lettuce.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

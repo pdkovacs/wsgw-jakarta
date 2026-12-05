@@ -2,6 +2,8 @@ package io.github.pdkovacs.wsgw.e2e.app.conntrack;
 
 import io.github.pdkovacs.wsgw.e2e.app.Config;
 
+import java.net.URI;
+
 public final class WsConnectionsFactory {
 
     private WsConnectionsFactory() {
@@ -11,8 +13,9 @@ public final class WsConnectionsFactory {
         Config.ConnectionTracking tracking = config.getConnectionTracking();
         return switch (tracking) {
             case IN_MEMORY -> new InMemoryConnectionTracker();
-            case DYNAMODB, VALKEY -> throw new UnsupportedOperationException(
-                    "Connection tracking type '" + tracking.wireName() + "' is not implemented in iteration 1");
+            case DYNAMODB -> DynamodbConnectionTracker.create(config.getConnectionTrackingUrl().map(URI::create));
+            // Config guarantees the URL for valkey
+            case VALKEY -> ValkeyConnectionTracker.create(URI.create(config.getConnectionTrackingUrl().orElseThrow()));
         };
     }
 }

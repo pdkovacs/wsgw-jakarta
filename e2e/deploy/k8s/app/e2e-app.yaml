@@ -30,6 +30,22 @@ spec:
               value: "wsgw"
             - name: E2EAPP_WSGW_PORT
               value: "8080"
+            # The config map is created by `task e2e:k8s:app`
+            - name: E2EAPP_CONNECTION_TRACKING
+              valueFrom:
+                configMapKeyRef:
+                  name: wsgw-e2e-app-config
+                  key: CONNECTION_TRACKING
+            - name: E2EAPP_CONNECTION_TRACKING_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: wsgw-e2e-app-config
+                  key: CONNECTION_TRACKING_URL
+            # Dummies for dynamodb-local: the SDK won't send a request without credentials
+            - name: AWS_ACCESS_KEY_ID
+              value: mockAccessKey
+            - name: AWS_SECRET_ACCESS_KEY
+              value: mockSecretKey
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: http://alloy.monitoring.svc.cluster.local:4318
             - name: OTEL_SERVICE_NAME

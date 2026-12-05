@@ -1,6 +1,8 @@
 package io.github.pdkovacs.wsgw.e2e.app;
 
 import io.github.pdkovacs.wsgw.AppPaths;
+import io.github.pdkovacs.wsgw.e2e.app.conntrack.TimedWsConnections;
+import io.github.pdkovacs.wsgw.e2e.app.conntrack.WsConnections;
 import io.github.pdkovacs.wsgw.e2e.app.conntrack.WsConnectionsFactory;
 import io.github.pdkovacs.wsgw.e2e.app.routehandlers.BulkMessagesServlet;
 import io.github.pdkovacs.wsgw.e2e.app.routehandlers.ConnectCallbackServlet;
@@ -37,6 +39,7 @@ public class App {
     private final MeterRegistry meterRegistry;
 
     private Tomcat tomcat;
+    private WsConnections wsConnections;
     private MessageSender messageSender;
 
     public App(Config config, MeterRegistry meterRegistry) {
@@ -63,7 +66,10 @@ public class App {
 
         bindApiRoutes(config, ctx);
         
-        var wsConnections = WsConnectionsFactory.wsConnections(config);
+        wsConnections = new TimedWsConnections(
+                WsConnectionsFactory.wsConnections(config),
+                config.getConnectionTracking().wireName(),
+                meterRegistry);
         var monitoring = Monitoring.micrometer(meterRegistry);
 
         var connectCallbackServlet = new ConnectCallbackServlet(wsConnections, monitoring.incConnectRequestCounter());
@@ -107,6 +113,10 @@ public class App {
             // After Tomcat: no request can reach the sender any more
             if (messageSender != null) {
                 messageSender.close();
+            }
+            // After the sender, whose fan-out tasks read the tracker
+            if (wsConnections != null) {
+                wsConnections.close();
             }
         }
     }
