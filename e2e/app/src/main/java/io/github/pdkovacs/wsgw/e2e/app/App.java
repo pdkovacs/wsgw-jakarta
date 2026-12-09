@@ -4,10 +4,7 @@ import io.github.pdkovacs.wsgw.AppPaths;
 import io.github.pdkovacs.wsgw.e2e.app.conntrack.TimedWsConnections;
 import io.github.pdkovacs.wsgw.e2e.app.conntrack.WsConnections;
 import io.github.pdkovacs.wsgw.e2e.app.conntrack.WsConnectionsFactory;
-import io.github.pdkovacs.wsgw.e2e.app.routehandlers.BulkMessagesServlet;
-import io.github.pdkovacs.wsgw.e2e.app.routehandlers.ConnectCallbackServlet;
-import io.github.pdkovacs.wsgw.e2e.app.routehandlers.DisconnectCallbackServlet;
-import io.github.pdkovacs.wsgw.e2e.app.routehandlers.Monitoring;
+import io.github.pdkovacs.wsgw.e2e.app.routehandlers.*;
 import io.github.pdkovacs.wsgw.e2e.app.service.MessageSender;
 import io.github.pdkovacs.wsgw.e2e.app.service.WsgwClient;
 import io.github.pdkovacs.wsgw.e2e.common.E2eAppPaths;
@@ -27,7 +24,6 @@ import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.Set;
 
-import static io.github.pdkovacs.wsgw.e2e.app.ApiRoutes.bindApiRoutes;
 import static io.github.pdkovacs.wsgw.web.TomcatFilters.addFilter;
 
 public class App {
@@ -57,34 +53,35 @@ public class App {
 
         Context ctx = tomcat.addContext("", null);
 
-        Tomcat.addServlet(ctx, "get-version", new VersionServlet(ApiRoutes.class))
+        Tomcat.addServlet(ctx, "get-version", new VersionServlet(App.class))
                 .addMapping(VersionServlet.PATH);
 
         var authenticator = new BasicAuthenticator(config.getPasswordCredentials());
         var authnFilter = new BasicAuthHttpFilter(authenticator, Set.of("get-version"));
         addFilter(ctx, authnFilter, "/*");
 
-        bindApiRoutes(config, ctx);
-        
         wsConnections = new TimedWsConnections(
                 WsConnectionsFactory.wsConnections(config),
                 config.getConnectionTracking().wireName(),
                 meterRegistry);
         var monitoring = Monitoring.micrometer(meterRegistry);
 
-        var connectCallbackServlet = new ConnectCallbackServlet(wsConnections, monitoring.incConnectRequestCounter());
-        Tomcat.addServlet(ctx, "connect-callback", connectCallbackServlet)
+        var wsConnectServlet = new WsConnectServlet(wsConnections, monitoring.incWsConnectRequestCounter());
+        Tomcat.addServlet(ctx, "ws-connect", wsConnectServlet)
                 .addMapping(AppPaths.CONNECT_FROM_WSGW + "/*");
-        var disconnectCallbackServlet = new DisconnectCallbackServlet(wsConnections, monitoring.incDisconnectRequestCounter());
-        Tomcat.addServlet(ctx, "disconnect-callback", disconnectCallbackServlet)
+        var wsDisconnectServlet = new WsDisconnectServlet(wsConnections, monitoring.incWsDisconnectRequestCounter());
+        Tomcat.addServlet(ctx, "ws-disconnect", wsDisconnectServlet)
                 .addMapping(AppPaths.DISCONNECTED_FROM_WSGW + "/*");
+        var wsMessageServlet = new WsMessageServlet(wsConnections, monitoring.incWsMessageRequestCounter());
+        Tomcat.addServlet(ctx, "ws-messages", wsMessageServlet)
+                .addMapping(AppPaths.MESSAGE_FROM_WSGW + "/*");
 
         messageSender = new MessageSender(
                 wsConnections,
                 new WsgwClient(httpClient, config.getWsgwServer()),
                 MessageSender.Monitoring.micrometer(meterRegistry));
-        var bulkMessageSendService = new BulkMessagesServlet(messageSender, monitoring.incMessageRequestCounter());
-        Tomcat.addServlet(ctx, "messages-in-bulk", bulkMessageSendService)
+        var bulkMessageSendService = new BulkMessagesServlet(messageSender, monitoring.incApiMessageRequestCounter());
+        Tomcat.addServlet(ctx, "api-messages-in-bulk", bulkMessageSendService)
                 .addMapping(E2eAppPaths.BULK_SEND_MESSAGES);
 
         // unknown paths get 401 instead of 404, so an unauthenticated caller can't tell which paths exist

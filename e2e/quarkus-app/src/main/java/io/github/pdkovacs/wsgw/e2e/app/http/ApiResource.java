@@ -19,7 +19,7 @@ import java.util.concurrent.Executors;
 @ApplicationScoped
 public class ApiResource {
 
-    private static final CtxLogger log = CtxLogger.of(ApiResource.class);
+    private static final CtxLogger logger = CtxLogger.of(ApiResource.class);
     private static final int MAX_CONCURRENT_RECIPIENT_SENDS = 4;
 
     private final WsConnections wsConnections;
@@ -46,7 +46,7 @@ public class ApiResource {
     @POST
     @Path("/messages-in-bulk")
     public Response bulk(List<E2EMessage> messages) {
-        log.debug("sending messages count={}", messages.size());
+        logger.debug("sending messages count={}", messages.size());
         for (E2EMessage message : messages) {
             sendToRecipients(message);
         }
@@ -62,18 +62,23 @@ public class ApiResource {
     }
 
     private void sendToUserDevices(String userId, E2EMessage message) {
-        List<String> connIds = wsConnections.getConnections(userId);
-        for (String connId : connIds) {
-            try {
-                int status = wsgwClient.sendToConnection(connId, message);
-                if (status == Response.Status.NOT_FOUND.getStatusCode()
-                        || status == Response.Status.GONE.getStatusCode()) {
-                    wsConnections.removeConnection(userId, connId);
+        var mLogger = logger.with("userId", userId).with("messageId", message.id());
+        try {
+            List<String> connIds = wsConnections.getConnections(userId);
+            for (String connId : connIds) {
+                try {
+                    int status = wsgwClient.sendToConnection(connId, message);
+                    if (status == Response.Status.NOT_FOUND.getStatusCode()
+                            || status == Response.Status.GONE.getStatusCode()) {
+                        wsConnections.removeConnection(userId, connId);
+                    }
+                } catch (Exception e) {
+                    mLogger.with("userId", userId).with("connId", connId)
+                            .error("failed to push message", e);
                 }
-            } catch (Exception e) {
-                log.with("userId", userId).with("connId", connId)
-                        .error("failed to push message", e);
             }
+        } catch (Exception e) {
+            mLogger.error("failed to send to user devices", e);
         }
     }
 }

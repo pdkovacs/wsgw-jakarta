@@ -11,20 +11,20 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.function.Consumer;
 
-public class DisconnectCallbackServlet extends HttpServlet {
+public class WsMessageServlet extends HttpServlet {
 
-    private static final CtxLogger logger = CtxLogger.of(DisconnectCallbackServlet.class);
+    private static final CtxLogger logger = CtxLogger.of(WsMessageServlet.class);
 
     private final WsConnections connectionTracking;
-    private final Consumer<String> incDisconnectRequestCounter;
+    private final Consumer<String> incWsMessageRequestCounter;
 
-    public DisconnectCallbackServlet(WsConnections connectionTracking, Consumer<String> incDisconnectRequestCounter) {
+    public WsMessageServlet(WsConnections connectionTracking, Consumer<String> incWsMessageRequestCounter) {
         this.connectionTracking = connectionTracking;
-        this.incDisconnectRequestCounter = incDisconnectRequestCounter;
+        this.incWsMessageRequestCounter = incWsMessageRequestCounter;
     }
 
     public void doPost(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
-        incDisconnectRequestCounter.accept(req.getHeader(E2eHeaders.RUN_ID));
+        incWsMessageRequestCounter.accept(req.getHeader(E2eHeaders.RUN_ID));
 
         var connectionId = CallbackPaths.connectionId(req);
         if (connectionId.isEmpty()) {
@@ -38,11 +38,8 @@ public class DisconnectCallbackServlet extends HttpServlet {
             return;
         }
 
-        // Not an error: a push that got "not found" may have removed it already
-        if (!connectionTracking.removeConnection(userId, connectionId.get())) {
-            logger.with("userId", userId).with("connectionId", connectionId.get())
-                    .debug("disconnected connection was not tracked");
-        }
+        logger.with("userId", userId).info("WsMessageServlet doPost");
+
         resp.setStatus(HttpServletResponse.SC_NO_CONTENT);
     }
 }

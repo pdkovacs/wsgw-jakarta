@@ -74,22 +74,28 @@ public class MessageSender implements AutoCloseable {
     }
 
     private void sendToUserDevices(String userId, E2EMessage message) {
-        for (String connectionId : wsConnections.getConnections(userId)) {
-            var cLogger = logger.with("userId", userId).with("connectionId", connectionId);
-            try {
-                int status = wsgwClient.sendToConnection(connectionId, message);
-                // The gateway no longer knows the connection: stop tracking it
-                if (status == HttpURLConnection.HTTP_NOT_FOUND || status == HttpURLConnection.HTTP_GONE) {
-                    monitoring.incStaleWsConnIdCounter(message.runId());
-                    wsConnections.removeConnection(userId, connectionId);
+        var mLogger = logger.with("userId", userId);
+        try {
+            var connIds = wsConnections.getConnections(userId);
+            for (String connectionId : connIds) {
+                var cLogger = mLogger.with("connectionId", connectionId);
+                try {
+                    int status = wsgwClient.sendToConnection(connectionId, message);
+                    // The gateway no longer knows the connection: stop tracking it
+                    if (status == HttpURLConnection.HTTP_NOT_FOUND || status == HttpURLConnection.HTTP_GONE) {
+                        monitoring.incStaleWsConnIdCounter(message.runId());
+                        wsConnections.removeConnection(userId, connectionId);
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    cLogger.warn("interrupted while pushing message");
+                    return;
+                } catch (IOException | RuntimeException e) {
+                    cLogger.error("failed to push message", e);
                 }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                cLogger.warn("interrupted while pushing message");
-                return;
-            } catch (IOException | RuntimeException e) {
-                cLogger.error("failed to push message", e);
             }
+        } catch (Exception e) {
+            mLogger.error("failed to push message", e);
         }
     }
 }

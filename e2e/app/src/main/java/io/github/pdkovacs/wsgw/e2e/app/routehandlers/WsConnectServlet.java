@@ -10,12 +10,12 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.function.Consumer;
 
-public class ConnectCallbackServlet extends HttpServlet {
+public class WsConnectServlet extends HttpServlet {
 
     private final WsConnections connectionTracking;
     private final Consumer<String> incConnectRequestCounter;
 
-    public ConnectCallbackServlet(WsConnections connectionTracking, Consumer<String> incConnectRequestCounter) {
+    public WsConnectServlet(WsConnections connectionTracking, Consumer<String> incConnectRequestCounter) {
         this.connectionTracking = connectionTracking;
         this.incConnectRequestCounter = incConnectRequestCounter;
     }

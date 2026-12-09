@@ -12,9 +12,10 @@ import java.util.function.Consumer;
  * {@value #RUN_ID_TAG} tag, or as {@value #UNKNOWN_RUN_ID} when it is {@code null}.
  */
 public record Monitoring(
-        BiConsumer<Integer, String> incMessageRequestCounter,
-        Consumer<String> incConnectRequestCounter,
-        Consumer<String> incDisconnectRequestCounter
+        BiConsumer<Integer, String> incApiMessageRequestCounter,
+        Consumer<String> incWsConnectRequestCounter,
+        Consumer<String> incWsDisconnectRequestCounter,
+        Consumer<String> incWsMessageRequestCounter
 ) {
     private static final String RUN_ID_TAG = "runId";
     private static final String UNKNOWN_RUN_ID = "unknown";
@@ -29,30 +30,35 @@ public record Monitoring(
      * Records nothing.
      */
     public static Monitoring noop() {
-        return new Monitoring((count, runId) -> {}, runId -> {}, runId -> {});
+        return new Monitoring((count, runId) -> {}, runId -> {}, runId -> {}, runId -> {});
     }
 
     /**
      * Meter names and descriptions are the Go app's.
      */
     public static Monitoring micrometer(MeterRegistry registry) {
-        var messageRequests = Counter.builder("api.message.request.counter")
+        var apiMessageRequests = Counter.builder("api.message.request.counter")
                 .description("Number of message sending requests via api")
                 .baseUnit(UNIT)
                 .withRegistry(registry);
-        var connectRequests = Counter.builder("ws.connect.request.counter")
+        var wsConnectRequests = Counter.builder("ws.connect.request.counter")
                 .description("Number of WebSocket connection requests")
                 .baseUnit(UNIT)
                 .withRegistry(registry);
-        var disconnectRequests = Counter.builder("ws.disconnect.request.counter")
+        var wsDisconnectRequests = Counter.builder("ws.disconnect.request.counter")
+                .description("Number of WebSocket disconnection requests")
+                .baseUnit(UNIT)
+                .withRegistry(registry);
+        var wsMessageRequests = Counter.builder("ws.message.request.counter")
                 .description("Number of WebSocket disconnection requests")
                 .baseUnit(UNIT)
                 .withRegistry(registry);
 
         return new Monitoring(
-                (count, runId) -> messageRequests.withTag(RUN_ID_TAG, runIdTag(runId)).increment(count),
-                runId -> connectRequests.withTag(RUN_ID_TAG, runIdTag(runId)).increment(),
-                runId -> disconnectRequests.withTag(RUN_ID_TAG, runIdTag(runId)).increment());
+                (count, runId) -> apiMessageRequests.withTag(RUN_ID_TAG, runIdTag(runId)).increment(count),
+                runId -> wsConnectRequests.withTag(RUN_ID_TAG, runIdTag(runId)).increment(),
+                runId -> wsDisconnectRequests.withTag(RUN_ID_TAG, runIdTag(runId)).increment(),
+                runId -> wsMessageRequests.withTag(RUN_ID_TAG, runIdTag(runId)).increment());
     }
 
     // Micrometer rejects a null tag value
