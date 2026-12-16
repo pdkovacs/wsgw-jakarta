@@ -22,8 +22,7 @@ public class InMemoryConnectionTracker implements WsConnections {
         if (conns == null) {
             return false;
         }
-        conns.remove(connId);
-        return true;
+        return conns.remove(connId);
     }
 
     @Override

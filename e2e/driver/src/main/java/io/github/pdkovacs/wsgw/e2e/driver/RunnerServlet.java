@@ -28,7 +28,7 @@ public class RunnerServlet extends HttpServlet {
     }
 
     @Override
-    protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+    protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         final int userCount;
         try {
             userCount = Integer.parseInt(req.getParameter("user-count"));
@@ -52,8 +52,8 @@ public class RunnerServlet extends HttpServlet {
             String timeoutParam = req.getParameter("timeout");
             // ISO-8601 duration, e.g. PT30S or PT2M
             timeout = timeoutParam == null ? DEFAULT_TIMEOUT : Duration.parse(timeoutParam);
-        } catch (DateTimeParseException | NullPointerException e) { // NPE: missing parameter
-            resp.sendError(HttpServletResponse.SC_BAD_REQUEST, "duration must be an ISO-8601 duration, e.g. PT30S");
+        } catch (DateTimeParseException e) {
+            resp.sendError(HttpServletResponse.SC_BAD_REQUEST, "timeout must be given as an ISO-8601 duration, e.g. PT30S");
             return;
         }
 
@@ -61,7 +61,7 @@ public class RunnerServlet extends HttpServlet {
         final String messageSendChunkSizeParam = req.getParameter("message-send-chunk-size");
         try {
             messageSendChunkSize = messageSendChunkSizeParam == null ? DEFAULT_MESSAGE_SEND_CHUNK_SIZE : Integer.parseInt(messageSendChunkSizeParam);
-        } catch (NumberFormatException | NullPointerException e) { // NPE: missing parameter
+        } catch (NumberFormatException e) {
             resp.sendError(HttpServletResponse.SC_BAD_REQUEST, "Invalid message-send-chunk-size %s".formatted(messageSendChunkSizeParam));
             return;
         }

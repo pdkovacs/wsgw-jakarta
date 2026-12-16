@@ -41,9 +41,8 @@ public class App {
     public App(Config config, MeterRegistry meterRegistry) {
         this.config = config;
         this.meterRegistry = meterRegistry;
-        // Iter 2: flip to HTTP_2 when h2c parity is wired up.
         this.httpClient = HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_1_1)
+                .version(config.isHttp2() ? HttpClient.Version.HTTP_2 : HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(5))
                 .build();
     }
