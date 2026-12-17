@@ -282,27 +282,6 @@ class JdkWebSocketClientSpikeTest {
         }
     }
 
-    @Test
-    void handshakeIsHttp11EvenWhenClientPrefersHttp2() throws Exception {
-        try (var client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_2).build()) {
-            client.send(HttpRequest.newBuilder(server.httpUri()).build(), HttpResponse.BodyHandlers.discarding());
-            assertThat(server.requests.getFirst().headers())
-                    .as("contrast: a plain request from this client does try h2c")
-                    .containsEntry("upgrade", "h2c");
-
-            var recorder = new Recorder(true, Duration.ZERO);
-            var ws = client.newWebSocketBuilder().buildAsync(server.wsUri(0), recorder)
-                    .get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
-            close(ws, recorder);
-
-            var handshake = server.requests.getLast();
-            assertThat(handshake.requestLine()).endsWith(" HTTP/1.1");
-            assertThat(handshake.headers())
-                    .containsEntry("upgrade", "websocket")
-                    .doesNotContainKey("http2-settings");
-        }
-    }
-
     /**
      * Covers a server that accepts the TCP connection, then stays silent. An unreachable host is not
      * covered: that can't be set up portably here.

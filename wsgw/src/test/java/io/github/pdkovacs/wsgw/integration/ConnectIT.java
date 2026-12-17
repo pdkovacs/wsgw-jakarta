@@ -286,9 +286,8 @@ public class ConnectIT {
                         connectionEstablished
                 );
             } catch (Throwable t) {
-                // Throwable, not Exception: the warm-up asserts the push came back over HTTP/2,
-                // and AssertJ signals a mismatch with an AssertionError, which an Exception catch
-                // lets through -- killing this thread with the latch still up.
+                // Throwable, not Exception: an Error (an AssertionError, say) would get past an
+                // Exception catch and kill this thread with the latch still up.
                 throwable.set(t);
                 logger.error("[connectAsync]: test client failed to connect", t);
             } finally {

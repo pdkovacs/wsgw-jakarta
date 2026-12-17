@@ -28,7 +28,7 @@ public class Driver {
 
     Driver(Config driverConfig, MeterRegistry meterRegistry) {
         this.driverConfig = driverConfig;
-        this.httpClient = HttpClient.newBuilder().build();
+        this.httpClient = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
         this.meterRegistry = meterRegistry;
     }
 

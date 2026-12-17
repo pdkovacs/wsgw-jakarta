@@ -49,8 +49,6 @@ public class Config {
 
     private int serverPort = 8080;
 
-    private boolean http2 = false;
-
     private Path baseDir;
 
     // -----------------------------------------------------------------------------
@@ -85,14 +83,6 @@ public class Config {
 
     public void setServerPort(int serverPort) {
         this.serverPort = serverPort;
-    }
-
-    public boolean isHttp2() {
-        return http2;
-    }
-
-    public void setHttp2(boolean http2) {
-        this.http2 = http2;
     }
 
     public Path getBaseDir() {
@@ -170,7 +160,6 @@ public class Config {
     public static Config fromEnv(Env env) {
         var config = new Config();
         config.setServerPort(env.intVar("E2EAPP_SERVER_PORT", config.getServerPort()));
-        config.setHttp2(env.booleanVar("E2EAPP_HTTP2", config.isHttp2()));
         config.setBaseDir(env.pathVar("E2EAPP_BASE_DIR", null));
 
         config.setWsgwHost(env.required("E2EAPP_WSGW_HOST"));

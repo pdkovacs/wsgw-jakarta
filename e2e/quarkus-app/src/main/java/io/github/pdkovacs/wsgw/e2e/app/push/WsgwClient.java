@@ -35,7 +35,7 @@ public class WsgwClient {
         WsgwLocator locator = appConfig.wsgwLocator();
         this.baseUrl = "http://" + locator.wsgwHost() + ":" + locator.wsgwPort();
         this.httpClient = HttpClient.newBuilder()
-                .version(appConfig.http2() ? HttpClient.Version.HTTP_2 : HttpClient.Version.HTTP_1_1)
+                .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(5))
                 .build();
     }

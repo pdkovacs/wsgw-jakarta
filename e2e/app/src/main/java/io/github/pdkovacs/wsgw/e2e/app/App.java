@@ -42,7 +42,7 @@ public class App {
         this.config = config;
         this.meterRegistry = meterRegistry;
         this.httpClient = HttpClient.newBuilder()
-                .version(config.isHttp2() ? HttpClient.Version.HTTP_2 : HttpClient.Version.HTTP_1_1)
+                .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(5))
                 .build();
     }

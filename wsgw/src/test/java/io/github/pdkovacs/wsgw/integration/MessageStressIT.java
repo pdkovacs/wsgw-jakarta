@@ -22,7 +22,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.stream.Collectors;
 
@@ -44,7 +43,7 @@ public class MessageStressIT {
 
     private static final CtxLogger logger = CtxLogger.of(MessageStressIT.class);
 
-    // Fraction of transport-level send attempts allowed to fail (e.g. a reset on the h2c upgrade)
+    // Fraction of transport-level send attempts allowed to fail (e.g. a connection reset)
     // before the run is considered broken. Set to 0.0 to demand a perfectly clean run.
     private static final double MAX_TRANSPORT_FAILURE_RATE = 0.00; // 0.01 is OKish
 
@@ -59,6 +58,9 @@ public class MessageStressIT {
     // the same GC pressure.
     private static final int MAX_IN_FLIGHT_PUSHES = totalPhysicalMemoryBytes() <= 32 * GB ? 10000 : 20000;
 
+    // How long phase 2 takes to reach MAX_IN_FLIGHT_PUSHES (see RampedSemaphore)
+    private static final Duration PUSH_RAMP_UP = Duration.ofSeconds(5);
+
     private static final Duration PUSH_TIMEOUT = Duration.ofSeconds(60);
 
     private final WsgwTestContext wsgwTestContext = new WsgwTestContext();
@@ -68,7 +70,7 @@ public class MessageStressIT {
     private final Collection<ClientTestCtx> processed = new ConcurrentLinkedQueue<>();
     private final Collection<Throwable> transportFailures = new ConcurrentLinkedQueue<>();
     private final LongAdder attempts = new LongAdder();
-    private final Semaphore inFlight = new Semaphore(MAX_IN_FLIGHT_PUSHES);
+    private volatile RampedSemaphore inFlight; // created when phase 2 starts, so the ramp starts with it
 
     private record ClientTestCtx(
             WebsocketTestClient testClient,
@@ -99,10 +101,7 @@ public class MessageStressIT {
         final String wsgwServerName = wsgwTestContext.getWsgwServerName();
         final WsTestClients testClients = wsgwTestContext.wsTestClients;
 
-        // Phase 1: establish every client connection. Each gets its own HTTP push client on
-        // purpose: 1000 separate h2 connections spread the push load across 1000 Tomcat
-        // connection processors. A single shared h2 connection would serialize every push through
-        // one processor (idle cores) and turn one reset into a mass-failure of all its streams.
+        // Phase 1: establish every client connection. All share one HTTP push client (see WsTestClients).
         try (var connectExec = Executors.newVirtualThreadPerTaskExecutor()) {
             for (int i = 0; i < nrClients; i++) {
                 connectExec.submit(() -> {
@@ -123,8 +122,10 @@ public class MessageStressIT {
         // 1000 clients x 1000 pushes put ~1,000,000 virtual threads (plus buffers) in flight at
         // once and thrash the test JVM into GC oblivion -- exactly what the original fail-fast
         // quietly prevented by aborting at the first error. The semaphore keeps offered load
-        // high but finite, so we measure the gateway rather than an OOM.
-        try (var sendExec = Executors.newVirtualThreadPerTaskExecutor()) {
+        // high but finite, so we measure the gateway rather than an OOM. Its permits are ramped up over
+        // PUSH_RAMP_UP rather than all there at once.
+        inFlight = new RampedSemaphore(MAX_IN_FLIGHT_PUSHES, PUSH_RAMP_UP);
+        try (var ramp = inFlight; var sendExec = Executors.newVirtualThreadPerTaskExecutor()) {
             // client -> app: one sequential stream per client (a single WS session must not be
             // sent to concurrently).
             for (ClientTestCtx ctx : processed) {
@@ -162,7 +163,7 @@ public class MessageStressIT {
                     });
                 }
             }
-            inFlight.acquire(MAX_IN_FLIGHT_PUSHES);
+            inFlight.awaitAllReleased();
         } // awaits all sends
 
         // Correctness: every acked message must have been delivered to the far inbox.
@@ -258,7 +259,7 @@ public class MessageStressIT {
                             + "transport failures={} ({}), breakdown={}, pushes in flight now={}",
                     cause.getClass().getSimpleName(), test.processed.size(), total, failed,
                     "%.4f%%".formatted(rate * 100), failureBreakdown(test.transportFailures),
-                    MAX_IN_FLIGHT_PUSHES - test.inFlight.availablePermits());
+                    test.inFlight == null ? 0 : test.inFlight.inUse());
         }
     }
 }

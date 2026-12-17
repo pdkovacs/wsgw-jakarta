@@ -2,7 +2,6 @@ version: "3"
 
 vars:
   APP_NAME: wsgw-e2e-quarkus-app
-  HTTP2: "{{.HTTP2 | default \"false\"}}"
 
 tasks:
   app:
@@ -34,7 +33,6 @@ tasks:
         export E2EAPP_PASSWORD_CREDENTIALS="$pwcreds"
         export E2EAPP_WSGW_HOST=localhost
         export E2EAPP_WSGW_PORT=45679
-        export E2EAPP_HTTP2={{.HTTP2}}
         mvn -pl quarkus-app -am quarkus:dev
 
   smoke-test:

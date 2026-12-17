@@ -16,7 +16,6 @@ import jakarta.servlet.ServletContext;
 import jakarta.servlet.ServletException;
 import org.apache.catalina.Context;
 import org.apache.catalina.startup.Tomcat;
-import org.apache.coyote.http2.Http2Protocol;
 import org.apache.tomcat.websocket.server.WsSci;
 
 import java.time.Duration;
@@ -55,20 +54,15 @@ public class Wsgw {
         tomcat.setBaseDir(configuration.getBaseDir().toAbsolutePath().toString());
         tomcat.setPort(configuration.getServerPort());
         tomcat.getConnector().setProperty("useVirtualThreads", "true"); // ← keeps the VT-blocking model
+        // Keep HTTP connections open for any number of requests. Tomcat's default (100) closes each one after
+        // its 100th request, leaving a TIME_WAIT socket behind per close: thousands under sustained push load.
+        tomcat.getConnector().setProperty("maxKeepAliveRequests", "-1");
+        // No cap on open connections (Tomcat's default is 8192). WebSocket sessions and HTTP connections count
+        // against the same cap, and over HTTP/1.1 every concurrent push needs a connection of its own: the
+        // process's file-descriptor limit is the cap that matters.
+        tomcat.getConnector().setProperty("maxConnections", "-1");
 
         var appwardRequest = new Request(configuration.getAppBaseUrl());
-
-        // Advertise h2c on the connector so HTTP/2-capable callers (the PUSH flow's app->gateway hop) can
-        // upgrade. This is client-opt-in: HTTP/1.1 callers and the WebSocket (Upgrade: websocket)
-        // handshake are unaffected, since they never send the h2c upgrade tokens.
-        //-- Create and configure the HTTP/2 protocol object
-        Http2Protocol http2Protocol = new Http2Protocol();
-        //-- Set maximum allowed active streams per HTTP/2 connection
-        http2Protocol.setMaxConcurrentStreams(2000);
-        //-- Set maximum streams allocated to active request threads
-        http2Protocol.setMaxConcurrentStreamExecution(2000);
-        //-- Add the configured upgrade protocol to your connector
-        tomcat.getConnector().addUpgradeProtocol(http2Protocol);
 
         Context ctx = tomcat.addContext("", null);
 

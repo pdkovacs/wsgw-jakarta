@@ -34,12 +34,8 @@ public class Request {
     }
 
     public static HttpClient createHttpClient() {
-        return createHttpClient(HttpClient.Version.HTTP_1_1);
-    }
-
-    public static HttpClient createHttpClient(HttpClient.Version version) {
         return HttpClient.newBuilder()
-                .version(version)
+                .version(HttpClient.Version.HTTP_1_1)
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 // Bounds the connect phase only, alongside the per-request timeout, and the shorter of the two
                 // applies: 20s is longer than relayResponseTimeout and connectWaitTimeout (10s by default), so

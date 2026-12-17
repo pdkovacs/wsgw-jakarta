@@ -114,7 +114,6 @@
                             <java.util.logging.manager>org.jboss.logmanager.LogManager</java.util.logging.manager>
                         </systemPropertyVariables>
                         <environmentVariables>
-                            <E2EAPP_HTTP2>${e2e.http2}</E2EAPP_HTTP2>
                             <E2EAPP_WSGW_HOST>${e2e.wsgw.host}</E2EAPP_WSGW_HOST>
                             <E2EAPP_WSGW_PORT>${e2e.wsgw.port}</E2EAPP_WSGW_PORT>
                         </environmentVariables>
@@ -134,13 +133,11 @@
                                 environment variables into that launched process, which is
                                 how the app's required E2EAPP_* config gets there.
                             -->
-                            <quarkus.test.env.E2EAPP_HTTP2>${e2e.http2}</quarkus.test.env.E2EAPP_HTTP2>
                             <quarkus.test.env.E2EAPP_WSGW_HOST>${e2e.wsgw.host}</quarkus.test.env.E2EAPP_WSGW_HOST>
                             <quarkus.test.env.E2EAPP_WSGW_PORT>${e2e.wsgw.port}</quarkus.test.env.E2EAPP_WSGW_PORT>
                             <quarkus.test.env.E2EAPP_PASSWORD_CREDENTIALS>${e2e.password.credentials}</quarkus.test.env.E2EAPP_PASSWORD_CREDENTIALS>
                         </systemPropertyVariables>
                         <environmentVariables>
-                            <E2EAPP_HTTP2>${e2e.http2}</E2EAPP_HTTP2>
                             <E2EAPP_WSGW_HOST>${e2e.wsgw.host}</E2EAPP_WSGW_HOST>
                             <E2EAPP_WSGW_PORT>${e2e.wsgw.port}</E2EAPP_WSGW_PORT>
                         </environmentVariables>

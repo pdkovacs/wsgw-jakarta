@@ -18,7 +18,6 @@ A Quarkus/Java 21 backend that implements the contract expected by [`pdkovacs/ws
 
 - DynamoDB + Valkey trackers (drop-in arms in `WsConnectionsFactory`).
 - OpenTelemetry via `quarkus-opentelemetry` (the same `OTEL_*` env vars as the Node ref).
-- Server-side h2c (`quarkus.http.http2`) and client-side `HTTP_2` in `WsgwClient`.
 - `smoke-test/` module — full round-trip through wsgw via `java.net.http.WebSocket`.
 - `deploy/k8s/` manifests + container image build.
 
@@ -67,7 +66,6 @@ All env vars prefixed `E2EAPP_`, same as the Node ref.
 | Variable | Default | Notes |
 |---|---|---|
 | `E2EAPP_SERVER_PORT` | `8080` | Listening port. |
-| `E2EAPP_HTTP2` | `false` | Iteration 2 will honor this for h2c. |
 | `E2EAPP_PASSWORD_CREDENTIALS` | — | **Required.** JSON array of `{username, password}`. |
 | `E2EAPP_WSGW_HOST` | — | **Required.** wsgw host. |
 | `E2EAPP_WSGW_PORT` | — | **Required.** wsgw port. |

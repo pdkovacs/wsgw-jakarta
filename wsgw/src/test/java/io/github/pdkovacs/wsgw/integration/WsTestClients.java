@@ -4,7 +4,6 @@ import io.github.pdkovacs.wsgw.WsgwPaths;
 import io.github.pdkovacs.wsgw.appward.Request;
 import jakarta.websocket.*;
 import org.apache.tomcat.websocket.WsWebSocketContainer;
-import org.assertj.core.api.Assertions;
 import org.jspecify.annotations.NonNull;
 import io.github.pdkovacs.wsgw.logging.CtxLogger;
 
@@ -23,7 +22,6 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.TimeUnit;
 
 record WebsocketTestClient(String wsgwServer, HttpClient httpClient, TestClientEndpoint testClientEndpoint,
                            WsWebSocketContainer container, Session websocketClientSession,
@@ -31,11 +29,11 @@ record WebsocketTestClient(String wsgwServer, HttpClient httpClient, TestClientE
     private static final CtxLogger logger = CtxLogger.of(WebsocketTestClient.class);
 
     public static WebsocketTestClient of(
-            String wsgwServer, TestClientEndpoint testClientEndpoint,
+            String wsgwServer, HttpClient pushClient, TestClientEndpoint testClientEndpoint,
             WsWebSocketContainer container,
             Session websocketClientSession, String connectionId,
             BlockingQueue<Message> messageInbox, Duration pushRequestTimeout) {
-        return new WebsocketTestClient(wsgwServer, Request.createHttpClient(HttpClient.Version.HTTP_2),
+        return new WebsocketTestClient(wsgwServer, pushClient,
                 testClientEndpoint, container, websocketClientSession, connectionId, messageInbox, pushRequestTimeout);
     }
 
@@ -61,7 +59,6 @@ record WebsocketTestClient(String wsgwServer, HttpClient httpClient, TestClientE
                 tcLoggerr.debug("Sending request...");
                 var response = httpClient.send(request, HttpResponse.BodyHandlers.discarding());
                 tcLoggerr.debug("Request sent received response: {}", response);
-                Assertions.assertThat(response.version()).isEqualTo(HttpClient.Version.HTTP_2);
                 return messageFromApp;
             } catch (IOException e) {
                 if (attempt >= PUSH_ATTEMPTS) {
@@ -87,7 +84,7 @@ record WebsocketTestClient(String wsgwServer, HttpClient httpClient, TestClientE
         logger.debug("Closing session...");
         websocketClientSession.close();
         container.destroy();
-        httpClient.shutdownNow();
+        // httpClient is shared by all test clients: WsTestClients closes it
     }
 }
 
@@ -96,6 +93,10 @@ class WsTestClients implements AutoCloseable {
 
     private final List<WebsocketTestClient> clients = Collections.synchronizedList(new ArrayList<>());
     private final Duration pushRequestTimeout;
+    // One push client, so one HTTP connection pool, for all test clients, as an app would have. With a
+    // client (and pool) each, every pool keeps HTTP connections up to its own peak concurrency, and the
+    // sum outgrows the host's ephemeral port range under MessageStressIT's load.
+    private final HttpClient pushClient = Request.createHttpClient();
 
     WsTestClients(Duration pushRequestTimeout) {
         this.pushRequestTimeout = pushRequestTimeout;
@@ -123,6 +124,7 @@ class WsTestClients implements AutoCloseable {
             }
         }
         clients.clear();
+        pushClient.shutdownNow();
     }
 
     private WebsocketTestClient createConnectWebsocketClient(
@@ -158,10 +160,10 @@ class WsTestClients implements AutoCloseable {
         // connectToServer returns only after onOpen has run, so the session is ready
         // here — no latch needed.
         var wsTestClient = WebsocketTestClient.of(
-                wsgwServerName, testClientEndpoint, (WsWebSocketContainer) container, session,
+                wsgwServerName, pushClient, testClientEndpoint, (WsWebSocketContainer) container, session,
                 futureConnectionId.get(), messageInbox, pushRequestTimeout);
-        // Send a warm-up request to prime the h2c connection as long as no-concurrency is guaranteed,
-        // because concurrent requests sporadically fall back to HTTP/1.1 under stress
+        // A first push round trip before handing the client out: the gateway has registered the
+        // connection and delivers to it
         wsTestClient.postMessageFromApp();
         wsTestClient.messageInbox().take();
 

@@ -12,7 +12,6 @@
 #   RUN_TIMEOUT_SECONDS=30        the run's own delivery timeout (the "timeout" parameter)
 #   WAIT_GRACE_SECONDS=30         extra wait for the connect phase etc., on top of the run timeout
 #   CONNECTION_TRACKING=in-memory | valkey (starts a local valkey-server) | dynamodb (not supported here)
-#   HTTP2=false                   app -> gateway over h2c (E2EAPP_HTTP2)
 #   GW_PORT=18080 APP_PORT=18081 DRV_PORT=18082 VALKEY_PORT=16379
 #   SKIP_BUILD=1                  reuse the existing target/ directories
 #   KEEP_LOGS=1                   keep the log directory even on success
@@ -29,7 +28,6 @@ CHUNK_SIZE="${CHUNK_SIZE:-1}"
 RUN_TIMEOUT_SECONDS="${RUN_TIMEOUT_SECONDS:-30}"
 WAIT_GRACE_SECONDS="${WAIT_GRACE_SECONDS:-30}"
 CONNECTION_TRACKING="${CONNECTION_TRACKING:-in-memory}"
-HTTP2="${HTTP2:-false}"
 GW_PORT="${GW_PORT:-18080}"
 APP_PORT="${APP_PORT:-18081}"
 DRV_PORT="${DRV_PORT:-18082}"
@@ -129,7 +127,7 @@ fi
 echo "Starting the e2e app on :$APP_PORT, the gateway on :$GW_PORT, the driver on :$DRV_PORT"
 
 start e2e-app \
-  "E2EAPP_SERVER_PORT=$APP_PORT" "E2EAPP_HTTP2=$HTTP2" \
+  "E2EAPP_SERVER_PORT=$APP_PORT" \
   "E2EAPP_WSGW_HOST=localhost" "E2EAPP_WSGW_PORT=$GW_PORT" \
   "E2EAPP_PASSWORD_CREDENTIALS=$CREDENTIALS" "${TRACKING_ENVS[@]}" \
   "E2EAPP_BASE_DIR=$WORK/tomcat-app" "$(otel_name e2e-app)" \
@@ -153,7 +151,7 @@ wait_http e2e-driver "http://localhost:$DRV_PORT/version" 30 || exit 2
 
 # --- the run ---
 
-echo "Starting a run: $USER_COUNT users, $MESSAGE_COUNT messages, chunk size $CHUNK_SIZE, timeout ${RUN_TIMEOUT_SECONDS}s, tracking $CONNECTION_TRACKING, http2=$HTTP2"
+echo "Starting a run: $USER_COUNT users, $MESSAGE_COUNT messages, chunk size $CHUNK_SIZE, timeout ${RUN_TIMEOUT_SECONDS}s, tracking $CONNECTION_TRACKING"
 RUN_ID="$(curl -s -f -u "$SENDER_USER:$SENDER_PASSWORD" -X POST "http://localhost:$DRV_PORT/run" \
   --data-urlencode "user-count=$USER_COUNT" \
   --data-urlencode "message-count=$MESSAGE_COUNT" \

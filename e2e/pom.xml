@@ -35,11 +35,10 @@
             Shared e2e configuration. quarkus-app's pom exports these to surefire/failsafe
             as environment variables, matching how that app consumes config
             via Quarkus ${ENV_VAR:default} interpolation in application.properties.
-            Override per-module or on the command line, e.g. -De2e.http2=true.
+            Override per-module or on the command line, e.g. -De2e.wsgw.port=8081.
             Pure-runtime secrets (OTLP credentials, etc.) belong in a shared .env
             beside this pom, not here.
         -->
-        <e2e.http2>false</e2e.http2>
         <e2e.wsgw.host>localhost</e2e.wsgw.host>
         <e2e.wsgw.port>8080</e2e.wsgw.port>
         <!-- Test-only credentials for the harness; real deployments supply their own. -->

@@ -17,7 +17,6 @@ public class AppConfig {
     public static final String ENV_NAME_PREFIX = "E2EAPP_";
 
     private final int serverPort;
-    private final boolean http2;
     private final String passwordCredentialsJson;
     private final String wsgwHost;
     private final int wsgwPort;
@@ -27,14 +26,12 @@ public class AppConfig {
 
     public AppConfig(
             @ConfigProperty(name = "E2EAPP_SERVER_PORT", defaultValue = "8080") int serverPort,
-            @ConfigProperty(name = "E2EAPP_HTTP2", defaultValue = "false") boolean http2,
             @ConfigProperty(name = "E2EAPP_PASSWORD_CREDENTIALS") String passwordCredentialsJson,
             @ConfigProperty(name = "E2EAPP_WSGW_HOST") String wsgwHost,
             @ConfigProperty(name = "E2EAPP_WSGW_PORT") int wsgwPort,
             @ConfigProperty(name = "E2EAPP_CONNECTION_TRACKING", defaultValue = "in-memory") String trackingType,
             @ConfigProperty(name = "E2EAPP_CONNECTION_TRACKING_URL") Optional<String> trackingUrl) {
         this.serverPort = serverPort;
-        this.http2 = http2;
         this.passwordCredentialsJson = passwordCredentialsJson;
         this.wsgwHost = wsgwHost;
         this.wsgwPort = wsgwPort;
@@ -62,10 +59,6 @@ public class AppConfig {
 
     public int serverPort() {
         return serverPort;
-    }
-
-    public boolean http2() {
-        return http2;
     }
 
     public List<PasswordCredentials> passwordCredentialsList() {

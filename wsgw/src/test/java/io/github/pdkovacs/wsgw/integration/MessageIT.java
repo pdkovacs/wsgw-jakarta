@@ -11,6 +11,7 @@ import io.github.pdkovacs.wsgw.logging.CtxLogger;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
@@ -25,6 +26,9 @@ import static org.assertj.core.api.Assertions.fail;
 public class MessageIT {
 
     private static final CtxLogger logger = CtxLogger.of(MessageIT.class);
+
+    // How long sendReceiveMessagesFromAppMultipleClients takes to reach full push concurrency
+    private static final Duration PUSH_RAMP_UP = Duration.ofSeconds(2);
 
     final WsgwTestContext wsgwTestContext = new WsgwTestContext();
 
@@ -59,8 +63,6 @@ public class MessageIT {
             var wsTestClient = wsgwTestContext.wsTestClients.connect(wsgwServerName, wsgwTestContext.fakeAppConfig.getApiKey());
 
             var messageFromApp = wsTestClient.postMessageFromApp();
-            // The app->client push leg negotiated HTTP/2 (h2c) end to end — not a silent h1 fallback.
-            // Asserting response.version() here is what keeps a future h2c regression from passing green.
             assertMessageToClient(wsTestClient, messageFromApp);
         } catch (Exception e) {
             logger.error("Exception occurred during sending a message", e);
@@ -155,7 +157,10 @@ public class MessageIT {
         final Collection<ClientTestCtx> processedClientContexts = new ConcurrentLinkedQueue<>();
 
         var firstError = new AtomicReference<Throwable>();
-        try (var topExecutor = Executors.newVirtualThreadPerTaskExecutor()) {
+        // Every push may be in flight at once, but that concurrency is reached over PUSH_RAMP_UP rather
+        // than at a single instant (see RampedSemaphore)
+        try (var pushRamp = new RampedSemaphore(nrClients * nrMessagesToSend, PUSH_RAMP_UP);
+             var topExecutor = Executors.newVirtualThreadPerTaskExecutor()) {
             final BlockingQueue<ClientTestCtx> clientContextsToStart = new LinkedBlockingQueue<>();
 
             final Callable<Boolean> createWsConnection = () -> {
@@ -189,8 +194,13 @@ public class MessageIT {
                         submitErrorChecked.accept(
                                 sendMessageExeuctor,
                                 () -> {
-                                    final String messageFromApp = wsTestClient.postMessageFromApp();
-                                    messagesSentToClient.add(messageFromApp);
+                                    pushRamp.acquire();
+                                    try {
+                                        final String messageFromApp = wsTestClient.postMessageFromApp();
+                                        messagesSentToClient.add(messageFromApp);
+                                    } finally {
+                                        pushRamp.release();
+                                    }
                                     return true;
                                 }
                         );
