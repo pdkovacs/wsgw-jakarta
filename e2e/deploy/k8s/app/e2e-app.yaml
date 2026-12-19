@@ -56,6 +56,9 @@ spec:
               value: e2e-app
             - name: OTEL_RESOURCE_ATTRIBUTES
               value: service.namespace=bitkit/wsgw
+            # The pod's TCP connections opened and sockets in TIME_WAIT
+            - name: TCP_METRICS_ENABLED
+              value: "true"
           resources:
             requests:
               memory: "128M"

@@ -23,7 +23,8 @@ import java.util.Map;
  *   <li>no trace or log export;</li>
  *   <li>{@code service.instance.id} falls back to the hostname, so instances
  *       sharing a {@code service.name} stay apart;</li>
- *   <li>JVM runtime metrics.</li>
+ *   <li>JVM runtime metrics;</li>
+ *   <li>{@link TcpMetrics}, if {@code TCP_METRICS_ENABLED=true}: meant for e2e runs, so off by default.</li>
  * </ul>
  * The first two are only defaults: any {@code OTEL_*} setting overrides them.
  */
@@ -56,6 +57,9 @@ public final class Otel implements AutoCloseable {
                 .setResultAsGlobal()
                 .build()
                 .getOpenTelemetrySdk();
+        if (Env.system().booleanVar("TCP_METRICS_ENABLED", false)) {
+            TcpMetrics.register(sdk.getMeter("io.github.pdkovacs.wsgw.tcp"), TcpMetrics.PROC_NET);
+        }
         return new Otel(sdk, RuntimeTelemetry.create(sdk));
     }
 
