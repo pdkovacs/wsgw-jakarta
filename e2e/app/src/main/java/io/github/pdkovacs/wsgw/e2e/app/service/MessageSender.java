@@ -5,9 +5,11 @@ import io.github.pdkovacs.wsgw.e2e.common.dto.E2EMessage;
 import io.github.pdkovacs.wsgw.logging.CtxLogger;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 
 import java.io.IOException;
 import java.net.HttpURLConnection;
+import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -28,13 +30,21 @@ public class MessageSender implements AutoCloseable {
 
     private final WsConnections wsConnections;
     private final WsgwClient wsgwClient;
-    private final ExecutorService fanOut = Executors.newFixedThreadPool(MAX_CONCURRENT_RECIPIENT_SENDS);
+    // Shared by all messages being sent. newFixedThreadPool puts an unbounded queue in front
+    // of its threads: when all are busy, further sends wait there, however many there are.
+    private final ExecutorService fanOutExecutor = Executors.newFixedThreadPool(MAX_CONCURRENT_RECIPIENT_SENDS);
 
     public interface Monitoring {
-         void incStaleWsConnIdCounter(String runId);
+        void incStaleWsConnIdCounter(String runId);
 
         /**
-         * Meter name and description are the Go app's; the unit and the run-id tag are as in
+         * @param wait how long a recipient's send was held up by the limit on concurrent sends
+         */
+        void recordQueueWait(Duration wait, String runId);
+
+        /**
+         * The stale connection-id counter's name and description are the Go app's; the unit and
+         * the run-id tag are as in
          * {@link io.github.pdkovacs.wsgw.e2e.app.routehandlers.Monitoring}.
          */
         static Monitoring micrometer(MeterRegistry registry) {
@@ -42,7 +52,26 @@ public class MessageSender implements AutoCloseable {
                     .description("Number of stale WebSocket connection-ids encountered")
                     .baseUnit("{call}")
                     .withRegistry(registry);
-            return runId -> staleConnectionIds.withTag("runId", Objects.requireNonNullElse(runId, "unknown")).increment();
+            var queueWaits = Timer.builder("e2eapp.push.queue.wait")
+                    .description("Time a recipient's send waits for its turn in the app")
+                    .serviceLevelObjectives(PushBuckets.DURATIONS)
+                    .withRegistry(registry);
+
+            return new Monitoring() {
+                @Override
+                public void incStaleWsConnIdCounter(String runId) {
+                    staleConnectionIds.withTag("runId", runIdTag(runId)).increment();
+                }
+
+                @Override
+                public void recordQueueWait(Duration wait, String runId) {
+                    queueWaits.withTag("runId", runIdTag(runId)).record(wait);
+                }
+            };
+        }
+
+        private static String runIdTag(String runId) {
+            return Objects.requireNonNullElse(runId, "unknown");
         }
     }
     private final Monitoring monitoring;
@@ -62,13 +91,17 @@ public class MessageSender implements AutoCloseable {
 
     @Override
     public void close() {
-        fanOut.close();
+        fanOutExecutor.close();
     }
 
     private void sendToRecipients(E2EMessage message) {
         List<String> recipients = message.recipients() == null ? List.of() : message.recipients();
+        long queuedAt = System.nanoTime();
         List<CompletableFuture<Void>> tasks = recipients.stream()
-                .map(userId -> CompletableFuture.runAsync(() -> sendToUserDevices(userId, message), fanOut))
+                .map(userId -> CompletableFuture.runAsync(() -> {
+                    monitoring.recordQueueWait(Duration.ofNanos(System.nanoTime() - queuedAt), message.runId());
+                    sendToUserDevices(userId, message);
+                }, fanOutExecutor))
                 .toList();
         CompletableFuture.allOf(tasks.toArray(new CompletableFuture[0])).join();
     }
