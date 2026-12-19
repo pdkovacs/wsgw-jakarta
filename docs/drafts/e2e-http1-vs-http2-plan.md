@@ -63,15 +63,23 @@ was not worked out. New finding: bursts of new connections overflow the gateway'
    time 1.35 s with the old cap, 0.97 s without it, so it does help. The local branch `old-cap` can go.
 
 ## Step 4: trace HTTP/1.1 under real concurrency
-Next. The limit of 4 is already measured (section 8 of the results), which leaves 1 and 16. The app has to be
-redeployed from `main` first: `old-cap` was deployed last.
-
+Done, 2026-12-19 ([results](e2e-p99-vs-go-measurements.md#10-the-sweep-1-4-and-16-sends-at-a-time-per-message)).
+1 and 4 are about equally fast, 16 is slower. HTTP/1.1 hurts at 16, where the burst of 2,048 new connections
+overflows the accept queue, but not at 1 or 4. Something else limits throughput there.
 
 - Sweep the limit: 1, 4, 16 per message (up to 128, 512, 2048 concurrent pushes).
 - At each step, read the split from the dashboard: queueing, tracker lookup, HTTP overhead, gateway handler.
 - HTTP/1.1 is to blame only if HTTP overhead or new connections grow with concurrency while the CPU has headroom.
 
+## Step 4b: is it logging?
+- Make the gateway's log level an env setting, `WSGW_LOG_LEVEL`, still DEBUG by default.
+- Seven runs at 4 per message with the gateway at INFO; compare runs 5-7 with section 8 of the results.
+- The app stays at DEBUG: the drain time is calculated from its log lines.
+- If throughput rises clearly, logging is the limit, or a large part of it. If it doesn't, profile the gateway.
+
 ## Step 5: HTTP/2 comparison, only if step 4 points at HTTP/1.1
+Postponed: step 4 points at HTTP/1.1 only at 16 per message, which is slower than 4 anyway.
+
 - On a throwaway branch, restore h2c on the app-to-gateway hop (undoing that part of `ef06c6e`).
 - Same limits, same warm-up, alternating HTTP/1.1 and h2c runs.
 

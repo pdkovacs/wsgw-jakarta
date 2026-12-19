@@ -344,3 +344,60 @@ Conclusions:
 - **Something else limits throughput now.** With up to 128 times as many pushes in flight, throughput is only
   about 1.4 times as high, and the HTTP round trip takes about 100 times as long. Where that limit is, these
   numbers don't show.
+
+## 10. The sweep: 1, 4 and 16 sends at a time per message
+
+Two more rounds of seven runs of `user-count=128` on 2026-12-19, with `main` as in section 8 (1 GB heap,
+`acceptCount` 1024) and a limit of 1, then 16, instead of 4. Both pods started cold for each round. Nothing was
+missed in any run.
+
+Limit of 1:
+
+| # | Run | Started | Deliveries | Delivery mean (ms) | Delivery max (ms) | Drain time (s) | Pushes/s | HTTP round trip (ms) | - gateway handler | - HTTP overhead |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | `425e8e45` | 23:06 | 12,187 | 1922 | 3244 | 3.01 | 4,054 | 22.6 | 5.3 | 17.3 |
+| 2 | `ce51a75a` | 23:08 | 12,028 | 975 | 1561 | 1.50 | 8,041 | 12.8 | 4.0 | 8.8 |
+| 3 | `a7eddf60` | 23:10 | 12,222 | 590 | 1096 | 1.02 | 11,998 | 8.6 | 4.2 | 4.4 |
+| 4 | `efe4d532` | 23:12 | 12,215 | 598 | 999 | 0.99 | 12,395 | 6.5 | 3.0 | 3.5 |
+| 5 | `8a1cab32` | 23:14 | 12,356 | 541 | 987 | 0.92 | 13,428 | 7.6 | 3.1 | 4.5 |
+| 6 | `6f49cb0d` | 23:16 | 11,934 | 418 | 787 | 0.73 | 16,284 | 6.0 | 3.0 | 3.1 |
+| 7 | `5320b7ad` | 23:18 | 12,649 | 535 | 963 | 0.95 | 13,352 | 7.6 | 3.0 | 4.5 |
+
+Limit of 16:
+
+| # | Run | Started | Deliveries | Delivery mean (ms) | Delivery max (ms) | Drain time (s) | Pushes/s | HTTP round trip (ms) | - gateway handler | - HTTP overhead |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | `ab93fe4f` | 23:26 | 12,205 | 2164 | 3777 | 3.16 | 3,860 | 480 | 72 | 408 |
+| 2 | `ea711068` | 23:28 | 12,334 | 909 | 1744 | 1.70 | 7,260 | 231 | 110 | 121 |
+| 3 | `e4f4a962` | 23:30 | 12,357 | 798 | 1435 | 1.39 | 8,863 | 162 | 84 | 79 |
+| 4 | `abc15e33` | 23:32 | 11,879 | 778 | 1438 | 1.20 | 9,917 | 151 | 59 | 91 |
+| 5 | `38521329` | 23:34 | 11,956 | 722 | 1334 | 1.24 | 9,612 | 162 | 68 | 94 |
+| 6 | `e7ae5ac9` | 23:36 | 12,197 | 643 | 1219 | 1.15 | 10,607 | 150 | 63 | 88 |
+| 7 | `068df1f0` | 23:38 | 11,839 | 765 | 1326 | 1.30 | 9,098 | 174 | 46 | 129 |
+
+Averages of runs 5-7:
+
+| | 4 for the whole app (section 9) | 1 per message | 4 per message (section 8) | 16 per message |
+|---|---|---|---|---|
+| Pushes in flight, peak | 4 | 128 | 512 | 2,048 |
+| New TCP connections per run | 4 | 120-128 | 512 | 2,048 |
+| Drain time (s) | 1.35 | 0.87 | 0.97 | 1.23 |
+| Pushes/s | 8,901 | 14,355 | 12,650 | 9,772 |
+| HTTP round trip (ms) | 0.3 | 7 | 32 | 162 |
+| - gateway handler (ms) | 0.1 | 3 | 19 | 59 |
+| - HTTP overhead (ms) | 0.2 | 4 | 13 | 103 |
+
+With a limit of 16, the gateway's accept queue overflowed in five of the seven runs, all but 1 and 3. In runs 5-7
+the app had to retry 306, 342 and 469 connection attempts, and the slowest round trip took 1.1-1.2 s. With a limit
+of 1 there were no overflows and no retries.
+
+Conclusions:
+
+- **1 and 4 per message are about equally fast**: 1 is 10% faster on average, but the runs overlap. Beyond 128
+  pushes in flight, more concurrency only adds waiting.
+- **16 per message is slower.** A burst of 2,048 new connections overflows even an accept queue of 1024.
+- **HTTP/1.1 hurts at 16, but it is not what made the original runs slow.** That was the cap for the whole app,
+  the small heap and the JVM's warm-up.
+- **What limits throughput at 1 and 4 is still open.** The main suspect is logging, not tested yet: the gateway
+  wrote about 50,000 DEBUG lines for the 11,839 pushes of the last run, all through one synchronous console
+  appender.
