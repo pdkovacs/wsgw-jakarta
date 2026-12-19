@@ -48,6 +48,15 @@ Notes:
   Postgres p50 48 / p95 375 / p99 614 ms, Valkey p50 59 / p95 401 / p99 638 ms. That is a different
   metric from the end-to-end delivery P99, which `DONE.md` says is much longer.
 - `image-4.png` and `image-6.png` were not examined.
+- The 128- and 256-user results date from January 2026, so they were measured over HTTP/1.1: HTTP/2 support came
+  on 2026-04-12. The 1024-user results are from 2026-04-25; `DONE.md` doesn't say whether HTTP/2 was on.
+- The 3 s for 128 users covers the whole run, including connecting. It can't be compared with the drain times below,
+  which only cover the sending.
+- **Go's delivery duration, and so its P99, can't be compared with Java's: the clock starts at different moments.**
+  In Go, the app resets `sentAt` just before each push (`messaging.go`), so the time spent waiting for a free worker
+  is left out. In Java, only the driver sets it, before it calls the app, so the waiting is included, and it makes
+  up most of the duration (section 8: about 500 of 530 ms). Part of the P99 gap that started this investigation
+  comes from that. Compare drain times instead.
 
 ## 3. Comparable runs with the Java driver
 
@@ -92,7 +101,8 @@ Still slower than the Go 128-user run (about 3 s in total).
 - Throughput rose from about 1,550/s to 3,700/s during the run, which looks like JVM warm-up.
 
 Sending from the driver is equivalent to Go: one message per request by default, sent in parallel, with
-`sentAt` stamped right before each request.
+`sentAt` stamped right before each request. The Go app then resets `sentAt` before each push, the Java app doesn't:
+see the notes in section 2.
 
 Other differences from the Go setup, effect not measured:
 
@@ -400,4 +410,4 @@ Conclusions:
   the small heap and the JVM's warm-up.
 - **What limits throughput at 1 and 4 is still open.** The main suspect is logging, not tested yet: the gateway
   wrote about 50,000 DEBUG lines for the 11,839 pushes of the last run, all through one synchronous console
-  appender.
+  appender. See [its own draft](gateway-debug-logging-cost.md).

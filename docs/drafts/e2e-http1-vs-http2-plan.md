@@ -71,20 +71,48 @@ overflows the accept queue, but not at 1 or 4. Something else limits throughput 
 - At each step, read the split from the dashboard: queueing, tracker lookup, HTTP overhead, gateway handler.
 - HTTP/1.1 is to blame only if HTTP overhead or new connections grow with concurrency while the CPU has headroom.
 
-## Step 4b: is it logging?
-- Make the gateway's log level an env setting, `WSGW_LOG_LEVEL`, still DEBUG by default.
-- Seven runs at 4 per message with the gateway at INFO; compare runs 5-7 with section 8 of the results.
-- The app stays at DEBUG: the drain time is calculated from its log lines.
-- If throughput rises clearly, logging is the limit, or a large part of it. If it doesn't, profile the gateway.
+What does limit it is a separate question, see [the logging draft](gateway-debug-logging-cost.md).
 
-## Step 5: HTTP/2 comparison, only if step 4 points at HTTP/1.1
-Postponed: step 4 points at HTTP/1.1 only at 16 per message, which is slower than 4 anyway.
+## Step 5: HTTP/1.1 against HTTP/2 in the Go version
+HTTP/2 was introduced in the Go version because of the large number of sockets in TIME_WAIT, so their number is
+the main measurement here, next to speed. The Go repo already has a switch, `HTTP2`, off by default. It has to be
+the same for the gateway, the app and the client.
 
-- On a throwaway branch, restore h2c on the app-to-gateway hop (undoing that part of `ef06c6e`).
-- Same limits, same warm-up, alternating HTTP/1.1 and h2c runs.
+What the code suggests, not measured: the Go app keeps at most 16 idle connections to the gateway
+(`MaxIdleConnsPerHost` in `messaging.go`), while up to 512 sends run at once with 128 users. The connections beyond
+16 are closed after use, and each leaves a socket in TIME_WAIT for a minute. At worst that is one per push, with
+about 28,000 outgoing ports per pod: enough for 128 users (12,000 pushes), not for 256 (48,000).
+
+Three variants:
+- **HTTP/2**: `HTTP2=true`.
+- **A, HTTP/1.1 as is**: `HTTP2=false`. Does the pile-up come back?
+- **B, HTTP/1.1 with a larger pool**: A, with `MaxIdleConnsPerHost` and `MaxIdleConns` raised to 1024, on a
+  throwaway branch. Does reusing the connections fix it without HTTP/2?
+
+How:
+- Same conditions as the Java runs: 1 app replica, Valkey, 4 sends at a time per message (already so in Go).
+- Seven runs of each variant with 128 users, compare runs 5-7. Then 256 users, where running out of ports should
+  show.
+- Measure, without changing the Go code:
+  - sockets in TIME_WAIT and connections opened, in the app and gateway pods: from `/proc`, every few seconds;
+  - drain time: from the app's debug log, which has a timestamped line for every push;
+  - failed sends: from the app's error log and the gateway's push counter, by outcome;
+  - CPU, garbage collection and goroutines: from Go's runtime metrics.
+- The time per push in the app (waiting, lookup, HTTP) is not available in Go. Add it only if one variant is clearly
+  faster and the reason is unclear.
+- The delivery duration works for comparing the Go variants with each other, not with Java: see the notes in
+  [section 2 of the results](e2e-p99-vs-go-measurements.md#2-what-the-go-repo-measured).
+- For the comparison with Java at 256 users, Java needs a round of its own.
+- Known differences that stay: memory limits (Go: 1 GiB gateway, 500 MB app; Java: 2 GiB each).
+
+How to read it:
+- TIME_WAIT piles up in A but not in B: the pool was the cause, and HTTP/2 is not needed for it.
+- It piles up in both: the cause is elsewhere, and HTTP/2 does solve something a larger pool doesn't.
+- HTTP/2 clearly faster than B: worth trying h2c in Java too, on the app-to-gateway hop (undoing that part of
+  `ef06c6e`).
 
 ## Keep constant, or test separately
-- DEBUG JSON logging (about 100,000 gateway log lines so far), the 1 GB heap with SerialGC (126 MB up to step 3), and 1 app replica against Go's 3.
+- DEBUG JSON logging ([its own draft](gateway-debug-logging-cost.md)), the 1 GB heap with SerialGC (126 MB up to step 3), and 1 app replica against Go's 3.
 
 ## Decided
 - The default limit is 4 concurrent sends per message, matching Go, so that the runs are comparable.
