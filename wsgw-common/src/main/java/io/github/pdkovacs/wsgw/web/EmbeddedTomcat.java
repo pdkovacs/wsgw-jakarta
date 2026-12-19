@@ -23,6 +23,9 @@ public final class EmbeddedTomcat {
         // Tomcat's default (100) closes each HTTP connection after its 100th request, leaving a
         // TIME_WAIT socket behind per close: thousands under sustained load
         tomcat.getConnector().setProperty("maxKeepAliveRequests", "-1");
+        // Room for a burst of new connections waiting to be accepted: when Tomcat's default (100) overflows,
+        // clients retry only a second later
+        tomcat.getConnector().setProperty("acceptCount", "1024");
 
         return tomcat;
     }

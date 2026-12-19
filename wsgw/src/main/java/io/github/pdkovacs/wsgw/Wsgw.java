@@ -61,6 +61,10 @@ public class Wsgw {
         // against the same cap, and over HTTP/1.1 every concurrent push needs a connection of its own: the
         // process's file-descriptor limit is the cap that matters.
         tomcat.getConnector().setProperty("maxConnections", "-1");
+        // Room for a burst of new connections waiting to be accepted. When Tomcat's default (100) overflows, the
+        // kernel drops the connection attempt and the client retries only a second later. The kernel caps this
+        // value at net.core.somaxconn.
+        tomcat.getConnector().setProperty("acceptCount", "1024");
 
         var appwardRequest = new Request(configuration.getAppBaseUrl());
 
