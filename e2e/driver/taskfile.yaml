@@ -1,13 +1,31 @@
 version: "3"
 
 tasks:
-  image:
-    desc: Build the e2e driver and its image, straight into minikube's Docker
+  lib:
+    desc: Refresh target/lib (runtime dependency jars); skipped unless a pom.xml changed
+    method: timestamp
+    sources:
+      - ../../pom.xml
+      - ../pom.xml
+      - ../../wsgw-common/pom.xml
+      - ../../wsgw-contract/pom.xml
+      - ../common/pom.xml
+      - pom.xml
+    generates:
+      - target/lib/.stamp
     cmds:
       # copy-dependencies only adds jars: clear the old ones so a dropped dependency goes too
       - rm -rf target/lib
-      # From the repo root, so -am rebuilds wsgw-common rather than using a stale installed copy
-      - mvn -B -q -f "$(git rev-parse --show-toplevel)/pom.xml" -pl :wsgw-e2e-driver -am package -DskipTests
+      # Full package, from the repo root, so -am rebuilds the sibling modules rather than using stale installed copies
+      - $(git rev-parse --show-toplevel)/scripts/mvn.sh -B -q -f "$(git rev-parse --show-toplevel)/pom.xml" -pl :wsgw-e2e-driver -am package -DskipTests
+      - touch target/lib/.stamp
+
+  image:
+    desc: Build the e2e driver and its image, straight into minikube's Docker
+    deps: [lib]
+    cmds:
+      # mdep.skip: target/lib is maintained by the lib task, not refreshed on every build
+      - $(git rev-parse --show-toplevel)/scripts/mvn.sh -B -q -f "$(git rev-parse --show-toplevel)/pom.xml" -pl :wsgw-e2e-driver -am package -DskipTests -Dmdep.skip=true
       # One command: docker-env only applies to the shell it is eval'ed in
       - |
         eval "$(minikube docker-env)"

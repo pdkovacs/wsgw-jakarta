@@ -69,13 +69,13 @@ class RunnerServletTest {
 
     @Test
     void messageCountDefaultsToUserCount() throws Exception {
-        assertThat(post("user-count=2&duration=PT30S").statusCode()).isEqualTo(202);
+        assertThat(post("user-count=2&timeout=30s").statusCode()).isEqualTo(202);
         assertThat(requestedCounts).hasValue(new Counts(2, 2));
     }
 
     @Test
     void messageCountOverridesTheDefault() throws Exception {
-        assertThat(post("user-count=2&message-count=7&duration=PT30S").statusCode()).isEqualTo(202);
+        assertThat(post("user-count=2&message-count=7&timeout=30s").statusCode()).isEqualTo(202);
         assertThat(requestedCounts).hasValue(new Counts(2, 7));
     }
 
@@ -87,18 +87,21 @@ class RunnerServletTest {
             "user-count=4",
             "user-count=2&message-count=many",
             "user-count=2&message-count=",
-            "user-count=2&message-count=0"
+            "user-count=2&message-count=0",
+            "user-count=2&timeout=soon",
+            "user-count=2&timeout=5"
     })
     void rejectsInvalidCounts(String query) throws Exception {
         assertThat(post(query).statusCode()).isEqualTo(400);
     }
 
     @Test
-    void getDoesNotStartARun() throws Exception {
+    void getShowsHelpAndDoesNotStartARun() throws Exception {
         var response = http.send(HttpRequest.newBuilder(runUri("user-count=2")).GET().build(),
                 HttpResponse.BodyHandlers.ofString());
 
-        assertThat(response.statusCode()).isEqualTo(405);
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).contains("user-count", "message-count", "timeout", "message-send-chunk-size", "curl");
         assertThat(requestedCounts).hasValue(null);
     }
 

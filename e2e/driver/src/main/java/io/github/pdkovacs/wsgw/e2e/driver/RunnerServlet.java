@@ -3,14 +3,12 @@ package io.github.pdkovacs.wsgw.e2e.driver;
 import io.github.pdkovacs.wsgw.e2e.driver.service.PerRunParams;
 import io.github.pdkovacs.wsgw.e2e.driver.service.TestRunner;
 import io.github.pdkovacs.wsgw.logging.CtxLogger;
-import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 import java.io.IOException;
 import java.time.Duration;
-import java.time.format.DateTimeParseException;
 
 public class RunnerServlet extends HttpServlet {
 
@@ -27,13 +25,41 @@ public class RunnerServlet extends HttpServlet {
         this.testRunner = testRunner;
     }
 
+    private static final String HELP = """
+            POST /run starts a test run and answers 202 with the run's id.
+
+            Query parameters:
+              user-count            required; number of users, 1..number of configured credentials
+              message-count         optional; number of messages, default: user-count
+              timeout               optional; Go style (30s, 5m, 1h30m, 250ms) or ISO-8601 (PT5M); default: 5s
+              message-send-chunk-size
+                                    optional; messages sent per chunk, default: 1
+
+            Examples (credentials as configured in E2EDRV_PASSWORD_CREDENTIALS):
+              curl -i -u test:test -X POST 'http://HOST:8080/run?user-count=1'
+              curl -i -u test:test -X POST 'http://HOST:8080/run?user-count=2&message-count=10&timeout=2m'
+
+            GET /run shows this help.
+            """;
+
+    @Override
+    protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        resp.setContentType("text/plain");
+        resp.setCharacterEncoding("UTF-8");
+        resp.getWriter().write(HELP);
+    }
+
+    private static void badRequest(HttpServletResponse resp, String message) throws IOException {
+        resp.sendError(HttpServletResponse.SC_BAD_REQUEST, message + " (GET /run shows the usage)");
+    }
+
     @Override
     protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         final int userCount;
         try {
             userCount = Integer.parseInt(req.getParameter("user-count"));
         } catch (NumberFormatException e) { // also thrown for a missing parameter (null)
-            resp.sendError(HttpServletResponse.SC_BAD_REQUEST, "user-count must be an integer");
+            badRequest(resp, "user-count must be an integer");
             return;
         }
 
@@ -43,17 +69,16 @@ public class RunnerServlet extends HttpServlet {
             // One message per user unless asked otherwise
             messageCount = messageCountParam == null ? userCount : Integer.parseInt(messageCountParam);
         } catch (NumberFormatException e) {
-            resp.sendError(HttpServletResponse.SC_BAD_REQUEST, "message-count must be an integer");
+            badRequest(resp, "message-count must be an integer");
             return;
         }
 
         final Duration timeout;
         try {
             String timeoutParam = req.getParameter("timeout");
-            // ISO-8601 duration, e.g. PT30S or PT2M
-            timeout = timeoutParam == null ? DEFAULT_TIMEOUT : Duration.parse(timeoutParam);
-        } catch (DateTimeParseException e) {
-            resp.sendError(HttpServletResponse.SC_BAD_REQUEST, "timeout must be given as an ISO-8601 duration, e.g. PT30S");
+            timeout = timeoutParam == null ? DEFAULT_TIMEOUT : DurationParam.parse(timeoutParam);
+        } catch (IllegalArgumentException e) {
+            badRequest(resp, "timeout must be a duration like 30s, 5m or PT5M");
             return;
         }
 
@@ -62,7 +87,7 @@ public class RunnerServlet extends HttpServlet {
         try {
             messageSendChunkSize = messageSendChunkSizeParam == null ? DEFAULT_MESSAGE_SEND_CHUNK_SIZE : Integer.parseInt(messageSendChunkSizeParam);
         } catch (NumberFormatException e) {
-            resp.sendError(HttpServletResponse.SC_BAD_REQUEST, "Invalid message-send-chunk-size %s".formatted(messageSendChunkSizeParam));
+            badRequest(resp, "Invalid message-send-chunk-size %s".formatted(messageSendChunkSizeParam));
             return;
         }
 
@@ -74,7 +99,7 @@ public class RunnerServlet extends HttpServlet {
             resp.setStatus(HttpServletResponse.SC_ACCEPTED);
             resp.getWriter().write(runId);
         } catch (IllegalArgumentException e) {
-            resp.sendError(HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
+            badRequest(resp, e.getMessage());
         } catch (IllegalStateException e) {
             resp.sendError(HttpServletResponse.SC_CONFLICT, e.getMessage());
         } catch (Exception e) {

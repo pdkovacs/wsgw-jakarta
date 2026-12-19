@@ -24,12 +24,18 @@ spec:
           env:
             - name: E2EDRV_SERVER_PORT
               value: "8080"
+            # Created by `task e2e:k8s:userdb`; shared by the app and the driver
             - name: E2EDRV_PASSWORD_CREDENTIALS
-              value: '[{"username":"test","password":"test"}]'
+              valueFrom:
+                secretKeyRef:
+                  name: wsgw-e2e-app-users
+                  key: PASSWORD_CREDENTIALS
             - name: E2EDRV_WSGW_HOST
               value: "wsgw"
             - name: E2EDRV_WSGW_PORT
               value: "8080"
+            - name: E2EDRV_APP_SERVICE_URL
+              value: http://wsgw-e2e-app:8080
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: http://alloy.monitoring.svc.cluster.local:4318
             - name: OTEL_SERVICE_NAME

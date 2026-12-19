@@ -5,6 +5,8 @@ docs/investigation-artifacts/
 *.iml
 .DS_Store
 
+.task
+
 # eclipse
 .classpath
 .project

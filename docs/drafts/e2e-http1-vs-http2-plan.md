@@ -1,0 +1,46 @@
+# Is HTTP/1.1 what makes the e2e run slow?
+
+Plan, 2026-12-19. Background: [E2E delivery P99 vs. the Go measurements](e2e-p99-vs-go-measurements.md).
+
+## What your 128-user run (`87e18088`) already shows
+- Pooling is not the problem: the app pod has opened 10 TCP connections in its whole life, for 12,439 pushes.
+- The gateway never had more than 4 pushes in progress at once, so HTTP/2 had nothing to multiplex.
+- The cap is in `MessageSender.java:31`: one 4-thread pool shared by the whole app.
+- Go starts 4 workers per message (`api_handlers.go`), so up to 128 x 4 = 512 at once, over 3 app replicas.
+- So "delivery duration" here is mostly time spent queueing for those 4 threads: the run drained in 4.32 s, and the slowest delivery took 4.32 s.
+- The gateway handler took 0.1-0.3 ms (median), and send-lock waits totalled 14 ms for the whole run.
+- The dashboard's P99 of 7683 ms is interpolated inside the 4-8 s bucket; the real one is at most 4.32 s.
+- Throughput more than doubled during the run (about 1,550/s to 3,700/s), which looks like JVM warm-up.
+
+## Step 1: add the missing metrics
+- App, tagged with `runId`: time queued before a send starts, HTTP round trip per push, and pushes in progress.
+- Gateway: push handler duration and pushes in progress. Round trip minus handler time is the HTTP overhead.
+- Record "in progress" as a distribution at each push start: a gauge exported periodically would miss a 4 s run.
+- App and gateway: TCP connections opened (cumulative) and sockets in TIME_WAIT, read from `/proc/net`. I know of no pool metrics in the JDK `HttpClient`.
+- Add panels for these, and the recorded max next to P99, to the e2e dashboard.
+- The tracker lookup (`e2eapp.conntrack.duration`) and send-lock wait are already measured.
+
+## Step 2: baseline, with the 4-thread cap still in place
+- Run `user-count=128` three times without redeploying, to separate warm-up from steady state.
+- Record max, mean, drain time and peak concurrent pushes, not just P99.
+
+## Step 3: remove the cap
+- Limit to 4 concurrent sends per message, as in Go, using virtual threads and a per-message semaphore.
+- Make the limit an env setting, so it can be swept without rebuilding.
+- Expect drain time to fall clearly. If it doesn't, the queueing explanation is wrong and I stop there.
+
+## Step 4: trace HTTP/1.1 under real concurrency
+- Sweep the limit: 1, 4, 16 per message (up to 128, 512, 2048 concurrent pushes).
+- At each step, read the split from the dashboard: queueing, tracker lookup, HTTP overhead, gateway handler.
+- HTTP/1.1 is to blame only if HTTP overhead or new connections grow with concurrency while the CPU has headroom.
+
+## Step 5: HTTP/2 comparison, only if step 4 points at HTTP/1.1
+- On a throwaway branch, restore h2c on the app-to-gateway hop (undoing that part of `ef06c6e`).
+- Same limits, same warm-up, alternating HTTP/1.1 and h2c runs.
+
+## Keep constant, or test separately
+- DEBUG JSON logging (about 100,000 gateway log lines so far), the 126 MB heap with SerialGC, and 1 app replica against Go's 3.
+
+## Decided
+- The default limit is 4 concurrent sends per message, matching Go, so that the runs are comparable.
+- The gateway's handler duration and pushes-in-progress metrics stay for good; the `/proc/net` ones are e2e-only.

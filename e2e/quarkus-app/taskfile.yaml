@@ -7,7 +7,7 @@ tasks:
   app:
     desc: Build the Quarkus app (fast-jar). Requires Maven 3.9+.
     cmds:
-      - mvn -pl quarkus-app -am package -DskipTests
+      - $(git rev-parse --show-toplevel)/scripts/mvn.sh -pl quarkus-app -am package -DskipTests
 
   app:image:
     desc: Placeholder for iteration 2 — container image build

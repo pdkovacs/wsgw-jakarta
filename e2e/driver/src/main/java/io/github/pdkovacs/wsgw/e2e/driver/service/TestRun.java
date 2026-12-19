@@ -21,6 +21,7 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import java.util.random.RandomGenerator;
 import java.util.stream.Gatherers;
 
@@ -108,21 +109,26 @@ public class TestRun implements Runnable {
      * be delivered. The sessions opened by then are closed either way.
      */
     public void run() {
+        Function<String, String> logStage = (pStage) -> {
+            iLogger.with("stage", pStage).debug("test running");
+            return pStage;
+        };
+
         final CompletableFuture<Result> allDeliveredPromise;
-        String stage = "initial";
+        String stage = logStage.apply("initial");
         try {
-            stage = "connecting receivers";
+            stage = logStage.apply("connecting receivers");
             connectReceivers();
 
-            stage = "creating messages";
+            stage = logStage.apply("creating messages");
             messages = createMessages();
 
             allDeliveredPromise = deliveryTracker.allDelivered();
 
-            stage = "delivering messages";
+            stage = logStage.apply("delivering messages");
             startSendingMessages();
 
-            stage = "waiting for all messages to be delivered";
+            stage = logStage.apply("waiting for all messages to be delivered");
             allDeliveredPromise.get(params.timeout().toNanos(), TimeUnit.NANOSECONDS);
             iLogger.info("Test run finished for {}: {}", testRunId, deliveryTracker.getResult());
         } catch (TimeoutException e) {
@@ -142,7 +148,7 @@ public class TestRun implements Runnable {
         try {
             testRunThread = Thread.ofVirtual().start(this);
         } catch (Throwable t) {
-            logger.error("Test run failed", t);
+            iLogger.error("Test run failed", t);
             throw new RuntimeException(t);
         }
     }
@@ -286,7 +292,7 @@ public class TestRun implements Runnable {
     }
 
     private void sendMessagesChunk(List<E2EMessage> chunkToSend) throws InterruptedException {
-        var mLogger = logger.with("method", "sendMessagesChunk");
+        var mLogger = iLogger.with("method", "sendMessagesChunk");
         try {
             var timestampedMessages = chunkToSend.stream().map(E2EMessage::withSentAtNow).toList();
             var messagesToSend = MAPPER.writer().writeValueAsString(timestampedMessages);

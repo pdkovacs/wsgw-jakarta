@@ -24,8 +24,12 @@ spec:
           env:
             - name: E2EAPP_SERVER_PORT
               value: "8080"
+            # Created by `task e2e:k8s:userdb`; shared by the app and the driver
             - name: E2EAPP_PASSWORD_CREDENTIALS
-              value: '[{"username":"test","password":"test"}]'
+              valueFrom:
+                secretKeyRef:
+                  name: wsgw-e2e-app-users
+                  key: PASSWORD_CREDENTIALS
             - name: E2EAPP_WSGW_HOST
               value: "wsgw"
             - name: E2EAPP_WSGW_PORT

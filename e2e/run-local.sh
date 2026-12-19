@@ -89,11 +89,11 @@ wait_http() { # <name> <url> <seconds>
 
 if [ -z "${SKIP_BUILD:-}" ]; then
   echo "Building..."
-  mvn -B -q -f "$ROOT/pom.xml" -pl :wsgw,:wsgw-e2e-app,:wsgw-e2e-driver -am package -DskipTests
+  "$ROOT/scripts/mvn.sh" -B -q -f "$ROOT/pom.xml" -pl :wsgw,:wsgw-e2e-app,:wsgw-e2e-driver -am package -DskipTests
 fi
 # The gateway module has no target/lib, so ask Maven for its runtime classpath
 if [ -z "${SKIP_BUILD:-}" ] || [ ! -s "$ROOT/wsgw/target/runtime.classpath" ]; then
-  mvn -B -q -f "$ROOT/pom.xml" -pl :wsgw dependency:build-classpath \
+  "$ROOT/scripts/mvn.sh" -B -q -f "$ROOT/pom.xml" -pl :wsgw dependency:build-classpath \
     -Dmdep.outputFile="$ROOT/wsgw/target/runtime.classpath" -Dmdep.includeScope=runtime
 fi
 # The sibling modules' fresh classes go first: Maven resolves them to whatever jar sits in ~/.m2, which may be stale
