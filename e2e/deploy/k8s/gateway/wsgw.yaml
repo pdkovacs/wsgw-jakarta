@@ -35,11 +35,15 @@ spec:
             # The pod's TCP connections opened and sockets in TIME_WAIT
             - name: TCP_METRICS_ENABLED
               value: "true"
+            # With the default 126 MB heap, the load tests mostly measured garbage collection.
+            # SerialGC is what the JVM chose at that size; with more memory it would pick G1.
+            - name: JAVA_TOOL_OPTIONS
+              value: "-XX:+UseSerialGC -Xmx1g"
           resources:
             requests:
               memory: "128M"
             limits:
-              memory: "500M"
+              memory: "2Gi"
 ---
 # Named "wsgw": that is the host the e2e app and driver connect to
 apiVersion: v1

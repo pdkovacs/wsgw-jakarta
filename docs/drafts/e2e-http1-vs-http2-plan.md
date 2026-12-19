@@ -52,9 +52,8 @@ was not worked out. New finding: bursts of new connections overflow the gateway'
   per push costs.
 
 ## Step 3c: clear the way for the sweep
-1. Put the 1 GB heap into the k8s files of the gateway and the app (2 GiB limit, `JAVA_TOOL_OPTIONS`). So far it
-   is only set with `kubectl`. Until then, don't redeploy from the files: that may bring back the 500M limit but
-   keep `-Xmx1g`, and the pods could be killed for using too much memory.
+1. Put the 1 GB heap into the k8s files of the gateway and the app (2 GiB limit, `JAVA_TOOL_OPTIONS`). Done,
+   2026-12-19.
 2. Set `acceptCount` to 1024 in the gateway and the e2e app, then repeat the seven runs. Expect no growth in
    `ListenOverflows` and `TCPSynRetrans`, and no 1 s round trips.
 3. Measure the old cap (4 for the whole app) with the 1 GB heap, to see what removing it really gained.
