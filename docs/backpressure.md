@@ -185,9 +185,10 @@ registration gate from CONNECT's outbound hop, since both are `flow=connect`.
 
 **Meters outside the catalog.** Carrying `flow` and `site` is itself a claim:
 that the meter is about calls being held up somewhere. A meter that describes a
-*population* rather than a wait carries neither tag, and that absence is how the
-two kinds are told apart. `wsgw.connections` is the one such meter today — the
-size of the gateway's connection registry, partitioned by a `state` tag:
+*population* rather than a wait, or the handling of a call as a whole, carries
+neither tag, and that absence is how the two kinds are told apart. There are three
+such meters today. `wsgw.connections` is the size of the gateway's connection
+registry, partitioned by a `state` tag:
 
 | `state` | The connection is… |
 |---|---|
@@ -198,6 +199,16 @@ size of the gateway's connection registry, partitioned by a `state` tag:
 The three values are mutually exclusive and exhaustive, so they sum back to the
 registry's size. The states are read off the connections themselves rather than
 tallied as they change, which is what keeps the sum true.
+
+The other two describe the gateway's handling of a push, from reading the request
+to having its answer ready, whatever happens in between:
+
+| Metric | Meaning |
+|---|---|
+| `wsgw.push.duration` | How long the gateway takes to handle a push, partitioned by a `status` tag: the HTTP status it answers with. Includes any wait at the registration gate (§2.2) or for the send path (§2.3.2), so it shows *that* pushes are slow; the meters of those two sites show *where*. |
+| `wsgw.push.inflight` | How many pushes the gateway is handling, itself included, as seen by each push when it starts. A distribution rather than a gauge like `wsgw.connect.inflight`, so that its maximum catches bursts too short for a periodic reading. |
+
+Neither is the input to any knob or signal.
 
 **The signal rule.** One rule governs the whole catalog:
 
@@ -1019,6 +1030,7 @@ touch.
 | §2.2 `wsgw.registration.waits` | `WsConnections.push` (`registrationWaits` counter, `flow=connect`/`site=registration`) | `[partial]` | recorded into `SimpleMeterRegistry` with no exporter → not scrapeable |
 | §2.2 `wsgw.registration.timeouts` | `WsConnection.waitForSessionRegistrationToComplete` (tombstone via `registrationTooLate`, which runs `onRegistrationTimeout`) + `WsConnection.registerSession` (1013 close on late arrival) + `WsConnections.onRegistrationTimeout` (`registrationTimeouts` counter) | `[partial]` | recorded into `SimpleMeterRegistry` with no exporter → not scrapeable |
 | §2.1/§2.2 `wsgw.connections` (tag `state`) | `WsConnections.Meters.create` (one `Gauge` per `WsConnection.State`, over the `conns` map); the state itself in `WsConnection.state()`, read from `registeredSession` and `registrationTooLate` | `[partial]` | not scrapeable; derived rather than tallied, so the states cannot drift apart from the registry (§5.1) |
+| §2.1 `wsgw.push.duration` (tag `status`) / `wsgw.push.inflight` | `MessageRequest.doFilter` (`Timer` / `DistributionSummary`, both with histogram buckets), around `MessageRequest.handlePush` | `[implemented]` | covered by `PushMetersTest` |
 | §2.2 close code 1013 on termination | `WsConnection.registerSession` | `[implemented]` | |
 | §2.3.1 signal 410 (connection flagged) | `MessageRequest.doFilter` (`ConnectionGone` → 410) | `[implemented]` | |
 | §2.3.1 signal 429 (send-lock timeout) | `MessageRequest.doFilter` (`SendLockWaitTimedOut` → 429) | `[partial]` | no `Retry-After` |

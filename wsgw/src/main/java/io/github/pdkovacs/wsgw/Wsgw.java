@@ -135,7 +135,7 @@ public class Wsgw {
                         configuration.getDefaultAdmissionHoldDown(),
                         meterRegistry),
                 WsgwPaths.CONNECT_FROM_CLIENT);
-        addFilter(ctx, new MessageRequest(wsConnections), WsgwPaths.MESSAGE_FROM_APP.concat("/*"));
+        addFilter(ctx, new MessageRequest(wsConnections, meterRegistry), WsgwPaths.MESSAGE_FROM_APP.concat("/*"));
         addFilter(ctx, new DisconnectRequest(wsConnections), WsgwPaths.DISCONNECT_FROM_APP.concat("/*"));
     }
 
