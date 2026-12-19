@@ -51,8 +51,9 @@ is empty. Do not read that as "no CI installed"; check `git config core.hooksPat
   run says nothing about the slow tier; that is left to a full-cycle pipeline. Override with
   `WSGW_CI_EXCLUDED_GROUPS= scripts/ci/run.sh HEAD` to run everything locally.
 - **When**: on `post-commit`, `post-merge` and `post-rewrite`, gated on `WATCH_PATHS` in
-  `scripts/ci/config` (currently `wsgw e2e wsgw-contract wsgw-common`). A commit touching only
-  docs triggers nothing, so silence there does not mean "still running". `post-commit`
+  `scripts/ci/config` (currently `wsgw e2e wsgw-contract wsgw-common`, less
+  `e2e/grafana-dashboards`). A commit touching only docs or dashboards triggers nothing, so
+  silence there does not mean "still running". `post-commit`
   deliberately stays quiet during an interactive rebase; `post-rewrite` covers the rebase as a
   whole.
 - **What it tests**: the committed SHA, checked out into a disposable worktree. Uncommitted
