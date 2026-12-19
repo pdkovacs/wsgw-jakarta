@@ -32,13 +32,17 @@ each redeploy and compare runs 5-7.
 
 ## Step 3: remove the cap
 Done, 2026-12-19 (`8b2f87f`, [results](e2e-p99-vs-go-measurements.md#6-the-limit-per-message-instead-of-per-app-slower)).
-Drain time rose instead of falling, so the cap was not what limited throughput. Probably garbage collection does.
+Drain time rose instead of falling, so the cap was not what limited throughput. Garbage collection did (step 3b).
 
 - Limit to 4 concurrent sends per message, as in Go, using virtual threads and a per-message semaphore.
 - Make the limit an env setting, so it can be swept without rebuilding.
 - Expect drain time to fall clearly. If it doesn't, the queueing explanation is wrong and I stop there.
 
 ## Step 3b: is it garbage collection?
+Done, 2026-12-19 ([results](e2e-p99-vs-go-measurements.md#7-the-same-limit-with-a-1-gb-heap-garbage-collection-confirmed)).
+Yes: its pauses fell by about 90%, and drain time from 3.3-4.4 s to 0.95-1.54 s. The heap cost of a TCP connection
+was not worked out. New finding: bursts of new connections overflow the gateway's accept queue.
+
 - Change only the heap of the app and the gateway: 2 GiB pod limit, `-Xmx1g`, still SerialGC (pinned, as the JVM
   would pick G1 at that size).
 - Seven runs, compare runs 5-7 with those of step 3.
@@ -47,8 +51,17 @@ Drain time rose instead of falling, so the cap was not what limited throughput. 
 - In the gateway, compare the heap in use at 4 and at 512 pushes in flight: a measure of what a TCP connection
   per push costs.
 
+## Step 3c: clear the way for the sweep
+1. Put the 1 GB heap into the k8s files of the gateway and the app (2 GiB limit, `JAVA_TOOL_OPTIONS`). So far it
+   is only set with `kubectl`. Until then, don't redeploy from the files: that may bring back the 500M limit but
+   keep `-Xmx1g`, and the pods could be killed for using too much memory.
+2. Set `acceptCount` to 1024 in the gateway and the e2e app, then repeat the seven runs. Expect no growth in
+   `ListenOverflows` and `TCPSynRetrans`, and no 1 s round trips.
+3. Measure the old cap (4 for the whole app) with the 1 GB heap, to see what removing it really gained.
+
 ## Step 4: trace HTTP/1.1 under real concurrency
-Only once step 3b has explained step 3.
+Only once step 3c is done.
+
 
 - Sweep the limit: 1, 4, 16 per message (up to 128, 512, 2048 concurrent pushes).
 - At each step, read the split from the dashboard: queueing, tracker lookup, HTTP overhead, gateway handler.
@@ -59,7 +72,7 @@ Only once step 3b has explained step 3.
 - Same limits, same warm-up, alternating HTTP/1.1 and h2c runs.
 
 ## Keep constant, or test separately
-- DEBUG JSON logging (about 100,000 gateway log lines so far), the 126 MB heap with SerialGC, and 1 app replica against Go's 3.
+- DEBUG JSON logging (about 100,000 gateway log lines so far), the 1 GB heap with SerialGC (126 MB up to step 3), and 1 app replica against Go's 3.
 
 ## Decided
 - The default limit is 4 concurrent sends per message, matching Go, so that the runs are comparable.

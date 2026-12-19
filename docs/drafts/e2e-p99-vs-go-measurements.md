@@ -211,8 +211,60 @@ Conclusions:
   about 1.5 s to 3.3-4.6 s. It also kept the app and the gateway out of a worse bottleneck.
 - **That bottleneck is probably garbage collection**, with the heaps nearly full. A full collection stops the
   whole process, and a push stalls whenever either side is paused. Run by run, the two sides' pauses add up to
-  roughly the drain time, and the run with the fewest (5) was the fastest. To be confirmed with a larger heap.
+  roughly the drain time, and the run with the fewest (5) was the fastest. Confirmed with a larger heap, see section 7.
 - **CPU is not the limit**: the app and the gateway used about 10 CPU-seconds in run 7, on 16 cores.
 - **Nothing points at HTTP/1.1 itself**: the tracker lookup doesn't use HTTP, and it slowed down at least 50-fold
   too. An indirect effect is possible: HTTP/1.1 needs one TCP connection per push in flight, and each takes heap.
   How much is not measured.
+
+## 7. The same limit with a 1 GB heap: garbage collection confirmed
+
+Seven runs of `user-count=128` on 2026-12-19, with the code of section 6. Only the memory of the gateway and the
+app changed: a 2 GiB pod limit and `-XX:+UseSerialGC -Xmx1g`, set with `kubectl`, not in the k8s files. The
+driver kept its 126 MB heap.
+
+| # | Run | Started | Deliveries | Missed | Delivery mean (ms) | Delivery max (ms) | Drain time (s) | Pushes/s |
+|---|---|---|---|---|---|---|---|---|
+| 1 | `c0d5d782` | 22:02 | 12,113 | 0 | 1971 | 3247 | 2.93 | 4,132 |
+| 2 | `eeb4b185` | 22:04 | 11,908 | 0 | 974 | 1653 | 1.58 | 7,527 |
+| 3 | `b7b30323` | 22:06 | 11,884 | 0 | 528 | 1056 | 1.01 | 11,761 |
+| 4 | `9681b19a` | 22:08 | 12,060 | 0 | 549 | 912 | 0.88 | 13,722 |
+| 5 | `9e15cc24` | 22:10 | 11,984 | 0 | 837 | 1570 | 1.54 | 7,760 |
+| 6 | `71e3a723` | 22:12 | 11,984 | 0 | 633 | 1187 | 1.13 | 10,603 |
+| 7 | `496e80e9` | 22:14 | 12,303 | 0 | 659 | 1139 | 0.95 | 12,926 |
+
+Mean time per push (ms), the slowest HTTP round trip (ms), and garbage collection pauses per run:
+
+| # | Queued in the app | Tracker lookup | HTTP round trip | - gateway handler | - HTTP overhead | Slowest round trip | GC, app + gateway (s) |
+|---|---|---|---|---|---|---|---|
+| 1 | 1746 | 16.6 | 97 | 16 | 81 | 1287 | 1.46 + 0.69 |
+| 2 | 695 | 2.4 | 48 | 30 | 18 | 254 | 0.17 + 0.60 |
+| 3 | 477 | 1.7 | 33 | 14 | 19 | 1013 | 0.22 + 0.14 |
+| 4 | 515 | 2.4 | 31 | 22 | 9 | 210 | 0.11 + 0.20 |
+| 5 | 591 | 2.1 | 32 | 8 | 24 | 1070 | 0.23 + 0.08 |
+| 6 | 390 | 2.1 | 23 | 14 | 10 | 193 | 0.15 + 0.21 |
+| 7 | 616 | 3.8 | 31 | 18 | 12 | 169 | 0.27 + 0.22 |
+
+From run 3 on, the app and the gateway had at most one full collection each per run. Pushes in flight peaked at
+412-512 in the app, which opened as many TCP connections per run; its sockets in TIME_WAIT peaked at 420-512.
+
+Listen-queue counters (`/proc/net/netstat`), read once after run 7, so totals since the pods started:
+
+| | Gateway | App |
+|---|---|---|
+| `ListenOverflows` | 421 | 89 |
+| `TCPSynRetrans` | 0 | 317 |
+
+Conclusions:
+
+- **Garbage collection was the bottleneck of section 6.** With it out of the way, the drain time of runs 5-7 fell
+  from 3.3-4.4 s to 0.95-1.54 s, and nothing was missed.
+- **This does not show that removing the cap helps.** Against the baseline of section 5 (1.5-1.6 s), both the cap
+  and the heap changed. The old cap with a 1 GB heap has not been measured.
+- **Bursts of new connections overflow the gateway's accept queue.** Tomcat's `acceptCount` is not set, so its
+  default of 100 applies, while the app opens 412-512 connections almost at once. The first retry comes after
+  about 1 s, which fits the slowest round trips of runs 1, 3 and 5 (1.0-1.3 s, against 0.17-0.25 s in the others).
+  The link to those runs is inferred: the counters are not per run. The app's own queue overflowed too, probably
+  with the driver's bulk requests.
+- **This is where HTTP/1.1 matters so far**: it needs one TCP connection per push in flight, which HTTP/2 could
+  multiplex over a few. A longer accept queue may be enough to fix it.
