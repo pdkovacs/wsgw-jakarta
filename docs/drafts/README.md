@@ -1,0 +1,8 @@
+# Drafts: planned tasks
+
+In order of priority. Only planned tasks are listed here; the other files in this directory
+are not tracked by this list.
+
+1. [Is HTTP/1.1 what makes the e2e run slow?](e2e-http1-vs-http2-plan.md). In progress.
+2. [e2e-app: stopping while a bulk send is running](e2e-app-stop-during-bulk-send.md).
+   Planned; waits for step 3 of item 1.
