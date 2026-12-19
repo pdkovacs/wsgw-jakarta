@@ -207,8 +207,9 @@ Failures:
 
 Conclusions:
 
-- **The cap was not what limited throughput.** Pushes did queue for it, but without it the drain time rose from
-  about 1.5 s to 3.3-4.6 s. It also kept the app and the gateway out of a worse bottleneck.
+- **Removing the cap made things worse**: the drain time rose from about 1.5 s to 3.3-4.6 s. The cap had kept the
+  app and the gateway out of a worse bottleneck. (First read as "the cap was not what limited throughput". That
+  was too strong: with a larger heap, removing it does help, see section 9.)
 - **That bottleneck is probably garbage collection**, with the heaps nearly full. A full collection stops the
   whole process, and a push stalls whenever either side is paused. Run by run, the two sides' pauses add up to
   roughly the drain time, and the run with the fewest (5) was the fastest. Confirmed with a larger heap, see section 7.
@@ -260,7 +261,7 @@ Conclusions:
 - **Garbage collection was the bottleneck of section 6.** With it out of the way, the drain time of runs 5-7 fell
   from 3.3-4.4 s to 0.95-1.54 s, and nothing was missed.
 - **This does not show that removing the cap helps.** Against the baseline of section 5 (1.5-1.6 s), both the cap
-  and the heap changed. The old cap with a 1 GB heap has not been measured.
+  and the heap changed. Section 9 measures the old cap with a 1 GB heap.
 - **Bursts of new connections overflow the gateway's accept queue.** Tomcat's `acceptCount` is not set, so its
   default of 100 applies, while the app opens 412-512 connections almost at once. The first retry comes after
   about 1 s, which fits the slowest round trips of runs 1, 3 and 5 (1.0-1.3 s, against 0.17-0.25 s in the others).
@@ -305,4 +306,41 @@ Conclusions:
 - **The gain is mostly consistency**: the fastest run is about as fast as in section 7 (0.84 s against 0.88 s), but
   the drain time of runs 5-7 is now 0.88-1.09 s instead of 0.95-1.54 s.
 - **Against the baseline of section 5, the drain is about 40% shorter.** Whether that comes from removing the cap
-  or from the larger heap is still open, until the old cap has been measured with the 1 GB heap.
+  or from the larger heap is answered in section 9.
+
+## 9. The old cap with a 1 GB heap: both changes helped
+
+Seven runs of `user-count=128` on 2026-12-19, with the app built from the local throwaway branch `old-cap`
+(`df65746`): 4 sends at a time for the whole app, as in section 5, but with the 1 GB heap and the longer accept
+queue of section 8. Both pods started cold.
+
+| # | Run | Started | Deliveries | Missed | Delivery mean (ms) | Delivery max (ms) | Drain time (s) | Pushes/s |
+|---|---|---|---|---|---|---|---|---|
+| 1 | `3b03d482` | 22:45 | 12,078 | 0 | 2427 | 3788 | 3.65 | 3,312 |
+| 2 | `881af486` | 22:47 | 11,832 | 0 | 1097 | 1777 | 1.74 | 6,810 |
+| 3 | `faf1a0a7` | 22:49 | 11,888 | 0 | 849 | 1509 | 1.42 | 8,355 |
+| 4 | `6af9b859` | 22:51 | 12,369 | 0 | 753 | 1395 | 1.37 | 9,016 |
+| 5 | `0d6d9152` | 22:53 | 11,876 | 0 | 731 | 1327 | 1.30 | 9,113 |
+| 6 | `6b95aa3d` | 22:55 | 12,119 | 0 | 765 | 1443 | 1.42 | 8,520 |
+| 7 | `5d22338d` | 22:57 | 12,134 | 0 | 763 | 1358 | 1.34 | 9,070 |
+
+Per push, runs 5-7: queued in the app 715-755 ms, tracker lookup 0.10 ms, HTTP round trip 0.31-0.35 ms, of which
+gateway handler 0.11-0.14 ms and HTTP overhead 0.19-0.21 ms. At most 4 pushes in flight, over 4 new TCP
+connections per run. GC pauses (app + gateway) 0.12-0.20 s per run. No listen-queue overflows or retries.
+
+Averages of runs 5-7:
+
+| | Section | Drain time (s) | Pushes/s |
+|---|---|---|---|
+| Old cap, 126 MB heap | 5 | 1.56 | 7,790 |
+| Old cap, 1 GB heap | 9 | 1.35 | 8,901 |
+| 4 per message, 1 GB heap | 8 | 0.97 | 12,650 |
+
+Conclusions:
+
+- **Both changes helped.** The larger heap accounts for about a third of the shorter drain, removing the cap for
+  the rest.
+- **Removing the cap only pays off with enough heap**: with 126 MB, it made the drain 2.5 times as long.
+- **Something else limits throughput now.** With up to 128 times as many pushes in flight, throughput is only
+  about 1.4 times as high, and the HTTP round trip takes about 100 times as long. Where that limit is, these
+  numbers don't show.

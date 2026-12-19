@@ -32,7 +32,8 @@ each redeploy and compare runs 5-7.
 
 ## Step 3: remove the cap
 Done, 2026-12-19 (`8b2f87f`, [results](e2e-p99-vs-go-measurements.md#6-the-limit-per-message-instead-of-per-app-slower)).
-Drain time rose instead of falling, so the cap was not what limited throughput. Garbage collection did (step 3b).
+Drain time rose instead of falling, because of garbage collection (step 3b). With a larger heap, removing the cap
+does shorten it (step 3c).
 
 - Limit to 4 concurrent sends per message, as in Go, using virtual threads and a per-message semaphore.
 - Make the limit an env setting, so it can be swept without rebuilding.
@@ -57,11 +58,13 @@ was not worked out. New finding: bursts of new connections overflow the gateway'
 2. Set `acceptCount` to 1024 in the gateway and the e2e app, then repeat the seven runs. Done, 2026-12-19
    (`a1839a6`, [results](e2e-p99-vs-go-measurements.md#8-a-longer-accept-queue-no-more-connection-retries)): no more
    overflows, retries or 1 s round trips.
-3. Measure the old cap (4 for the whole app) with the 1 GB heap, to see what removing it really gained. Use the
-   local throwaway branch `old-cap`: `main` with only `8b2f87f` undone. Compare with section 8 of the results.
+3. Measure the old cap (4 for the whole app) with the 1 GB heap, to see what removing it really gained. Done,
+   2026-12-19 ([results](e2e-p99-vs-go-measurements.md#9-the-old-cap-with-a-1-gb-heap-both-changes-helped)): drain
+   time 1.35 s with the old cap, 0.97 s without it, so it does help. The local branch `old-cap` can go.
 
 ## Step 4: trace HTTP/1.1 under real concurrency
-Only once step 3c is done.
+Next. The limit of 4 is already measured (section 8 of the results), which leaves 1 and 16. The app has to be
+redeployed from `main` first: `old-cap` was deployed last.
 
 
 - Sweep the limit: 1, 4, 16 per message (up to 128, 512, 2048 concurrent pushes).
