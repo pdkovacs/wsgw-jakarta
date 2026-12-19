@@ -34,6 +34,10 @@ spec:
               value: "wsgw"
             - name: E2EAPP_WSGW_PORT
               value: "8080"
+            # To try another value without rebuilding or editing this file:
+            # kubectl -n wsgw-jakarta set env deployment/wsgw-e2e-app E2EAPP_MAX_CONCURRENT_SENDS_PER_MESSAGE=16
+            - name: E2EAPP_MAX_CONCURRENT_SENDS_PER_MESSAGE
+              value: "4"
             # The config map is created by `task e2e:k8s:app`
             - name: E2EAPP_CONNECTION_TRACKING
               valueFrom:

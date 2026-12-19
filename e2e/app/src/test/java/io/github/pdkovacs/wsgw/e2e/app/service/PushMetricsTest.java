@@ -34,7 +34,7 @@ class PushMetricsTest {
     private final InMemoryConnectionTracker tracker = new InMemoryConnectionTracker();
     private final HttpClient httpClient = HttpClient.newHttpClient();
     private final ExecutorService gatewayThreads = Executors.newVirtualThreadPerTaskExecutor();
-    private final CountDownLatch firstSendsArrived = new CountDownLatch(CONCURRENT_SENDS);
+    private volatile CountDownLatch firstSendsArrived = new CountDownLatch(CONCURRENT_SENDS);
 
     private HttpServer gateway;
     private MessageSender sender;
@@ -43,11 +43,12 @@ class PushMetricsTest {
     void startGateway() throws IOException {
         gateway = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         gateway.setExecutor(gatewayThreads);
-        // Answers nobody before CONCURRENT_SENDS pushes are there, so those overlap for certain
+        // Answers nobody before the first sends are all there, so those overlap for certain
         gateway.createContext(WsgwPaths.MESSAGE_FROM_APP, exchange -> {
             try (exchange) {
-                firstSendsArrived.countDown();
-                firstSendsArrived.await();
+                var arrived = firstSendsArrived;
+                arrived.countDown();
+                arrived.await();
                 Thread.sleep(GATEWAY_DELAY_MILLIS);
                 exchange.sendResponseHeaders(200, -1);
             } catch (InterruptedException e) {
@@ -60,6 +61,7 @@ class PushMetricsTest {
         sender = new MessageSender(
                 tracker,
                 new WsgwClient(httpClient, address, WsgwClient.Monitoring.micrometer(registry)),
+                CONCURRENT_SENDS,
                 MessageSender.Monitoring.micrometer(registry));
     }
 
@@ -88,6 +90,27 @@ class PushMetricsTest {
         var queueWait = registry.get("e2eapp.push.queue.wait").tag("runId", RUN_ID).timer();
         assertThat(queueWait.count()).isEqualTo(recipients.size());
         assertThat(queueWait.max(TimeUnit.MILLISECONDS)).isGreaterThanOrEqualTo(GATEWAY_DELAY_MILLIS);
+    }
+
+    @Test
+    void concurrentMessagesDoNotShareTheLimit() throws Exception {
+        firstSendsArrived = new CountDownLatch(2 * CONCURRENT_SENDS);
+        var recipients = connectedUsers(CONCURRENT_SENDS + 1);
+
+        try (var requests = Executors.newVirtualThreadPerTaskExecutor()) {
+            var results = IntStream.range(0, 2)
+                    .mapToObj(_ -> requests.submit(() -> sender.sendAll(List.of(message(RUN_ID, recipients)))))
+                    .toList();
+            for (var result : results) {
+                result.get();
+            }
+        }
+
+        var inFlight = registry.get("e2eapp.push.inflight").tag("runId", RUN_ID).summary();
+        assertThat(inFlight.count()).isEqualTo(2 * recipients.size());
+        assertThat(inFlight.max()).isEqualTo(2 * CONCURRENT_SENDS);
+        assertThat(registry.get("e2eapp.push.round_trip").tags("runId", RUN_ID, "status", "200").timer().count())
+                .isEqualTo(2 * recipients.size());
     }
 
     @Test

@@ -78,6 +78,7 @@ public class App {
         messageSender = new MessageSender(
                 wsConnections,
                 new WsgwClient(httpClient, config.getWsgwServer(), WsgwClient.Monitoring.micrometer(meterRegistry)),
+                config.getMaxConcurrentSendsPerMessage(),
                 MessageSender.Monitoring.micrometer(meterRegistry));
         var bulkMessageSendService = new BulkMessagesServlet(messageSender, monitoring.incApiMessageRequestCounter());
         Tomcat.addServlet(ctx, "api-messages-in-bulk", bulkMessageSendService)

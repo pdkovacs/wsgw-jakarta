@@ -15,30 +15,32 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
 
 /**
- * Delivers messages to every connection of every recipient. Messages go out one after
- * the other; within a message, recipients are served concurrently, at most
- * {@value #MAX_CONCURRENT_RECIPIENT_SENDS} at a time.
+ * Delivers messages to every connection of every recipient. The messages of one
+ * {@link #sendAll} go out one after the other; within a message, recipients are served
+ * concurrently, up to a limit. The limit is per message: concurrent {@code sendAll} calls
+ * don't share it, so the app as a whole has no limit of its own.
  *
  * <p>Owns the fan-out executor: whoever creates it closes it.
  */
 public class MessageSender implements AutoCloseable {
 
     private static final CtxLogger logger = CtxLogger.of(MessageSender.class);
-    private static final int MAX_CONCURRENT_RECIPIENT_SENDS = 4;
 
     private final WsConnections wsConnections;
     private final WsgwClient wsgwClient;
-    // Shared by all messages being sent. newFixedThreadPool puts an unbounded queue in front
-    // of its threads: when all are busy, further sends wait there, however many there are.
-    private final ExecutorService fanOutExecutor = Executors.newFixedThreadPool(MAX_CONCURRENT_RECIPIENT_SENDS);
+    private final int maxConcurrentSendsPerMessage;
+    // Shared by all messages being sent, and starts every send at once on a virtual thread of its
+    // own: what makes sends wait is their message's semaphore, see sendOnceSlotIsFree
+    private final ExecutorService fanOutExecutor = Executors.newVirtualThreadPerTaskExecutor();
 
     public interface Monitoring {
         void incStaleWsConnIdCounter(String runId);
 
         /**
-         * @param wait how long a recipient's send was held up by the limit on concurrent sends
+         * @param wait how long a recipient's send was held up by its message's limit on concurrent sends
          */
         void recordQueueWait(Duration wait, String runId);
 
@@ -76,9 +78,17 @@ public class MessageSender implements AutoCloseable {
     }
     private final Monitoring monitoring;
 
-    public MessageSender(WsConnections wsConnections, WsgwClient wsgwClient, Monitoring monitoring) {
+    /**
+     * @param maxConcurrentSendsPerMessage how many of a message's recipients are served at a time
+     */
+    public MessageSender(
+            WsConnections wsConnections,
+            WsgwClient wsgwClient,
+            int maxConcurrentSendsPerMessage,
+            Monitoring monitoring) {
         this.wsConnections = wsConnections;
         this.wsgwClient = wsgwClient;
+        this.maxConcurrentSendsPerMessage = maxConcurrentSendsPerMessage;
         this.monitoring = monitoring;
     }
 
@@ -96,14 +106,29 @@ public class MessageSender implements AutoCloseable {
 
     private void sendToRecipients(E2EMessage message) {
         List<String> recipients = message.recipients() == null ? List.of() : message.recipients();
+        var sendSlots = new Semaphore(maxConcurrentSendsPerMessage);
         long queuedAt = System.nanoTime();
         List<CompletableFuture<Void>> tasks = recipients.stream()
-                .map(userId -> CompletableFuture.runAsync(() -> {
-                    monitoring.recordQueueWait(Duration.ofNanos(System.nanoTime() - queuedAt), message.runId());
-                    sendToUserDevices(userId, message);
-                }, fanOutExecutor))
+                .map(userId -> CompletableFuture.runAsync(
+                        () -> sendOnceSlotIsFree(userId, message, sendSlots, queuedAt), fanOutExecutor))
                 .toList();
         CompletableFuture.allOf(tasks.toArray(new CompletableFuture[0])).join();
+    }
+
+    private void sendOnceSlotIsFree(String userId, E2EMessage message, Semaphore sendSlots, long queuedAt) {
+        try {
+            sendSlots.acquire();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            logger.with("userId", userId).warn("interrupted while waiting to push message");
+            return;
+        }
+        try {
+            monitoring.recordQueueWait(Duration.ofNanos(System.nanoTime() - queuedAt), message.runId());
+            sendToUserDevices(userId, message);
+        } finally {
+            sendSlots.release();
+        }
     }
 
     private void sendToUserDevices(String userId, E2EMessage message) {

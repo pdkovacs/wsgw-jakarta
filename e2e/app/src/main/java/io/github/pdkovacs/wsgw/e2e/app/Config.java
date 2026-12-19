@@ -60,6 +60,13 @@ public class Config {
     private int wsgwPort;
 
     // -----------------------------------------------------------------------------
+    // --- sending messages ---
+    // -----------------------------------------------------------------------------
+
+    // The Go app's number of workers per message
+    private int maxConcurrentSendsPerMessage = 4;
+
+    // -----------------------------------------------------------------------------
     // --- authentication ---
     // -----------------------------------------------------------------------------
 
@@ -118,6 +125,18 @@ public class Config {
     }
 
     // -----------------------------------------------------------------------------
+    // --- sending messages ---
+    // -----------------------------------------------------------------------------
+
+    public int getMaxConcurrentSendsPerMessage() {
+        return maxConcurrentSendsPerMessage;
+    }
+
+    public void setMaxConcurrentSendsPerMessage(int maxConcurrentSendsPerMessage) {
+        this.maxConcurrentSendsPerMessage = maxConcurrentSendsPerMessage;
+    }
+
+    // -----------------------------------------------------------------------------
     // --- authentication ---
     // -----------------------------------------------------------------------------
 
@@ -165,6 +184,9 @@ public class Config {
         config.setWsgwHost(env.required("E2EAPP_WSGW_HOST"));
         config.setWsgwPort(env.requiredInt("E2EAPP_WSGW_PORT"));
 
+        config.setMaxConcurrentSendsPerMessage(positive("E2EAPP_MAX_CONCURRENT_SENDS_PER_MESSAGE",
+                env.intVar("E2EAPP_MAX_CONCURRENT_SENDS_PER_MESSAGE", config.getMaxConcurrentSendsPerMessage())));
+
         config.setPasswordCredentials(parsePasswordCredentials(env.required("E2EAPP_PASSWORD_CREDENTIALS")));
 
         var trackingType = env.stringVar("E2EAPP_CONNECTION_TRACKING", null);
@@ -177,6 +199,13 @@ public class Config {
         }
         checkConnectionTracking(config);
         return config;
+    }
+
+    private static int positive(String name, int value) {
+        if (value < 1) {
+            throw new IllegalStateException(name + " must be at least 1, got: " + value);
+        }
+        return value;
     }
 
     private static List<PasswordCredentials> parsePasswordCredentials(String json) {

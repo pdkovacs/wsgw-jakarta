@@ -86,13 +86,18 @@ rethrows (`HttpClientImpl.java:903-907`). So interrupting a fan-out thread does 
 
 ## 4. How step 3 of the HTTP/1.1 plan changes this
 
-Step 3 plans "virtual threads and a per-message semaphore" in place of the shared 4-thread
-pool.
+Updated 2026-12-19, after step 3 was implemented. `fanOutExecutor` is still one executor shared by the whole
+app, but it now starts every send at once on a virtual thread of its own. The limit is a semaphore per message,
+which each send acquires first (`MessageSender.sendOnceSlotIsFree`). The `join()` is unchanged.
 
-- If it uses a per-message executor in try-with-resources, B is done without extra work.
-- A, on the other hand, loses its target: there's no shared executor left for `close()` to
-  shut down. `MessageSender` would need another way to reach the sends in progress at stop
-  time, for example by tracking the per-message executors or the request threads.
+- **Stopping still only drains** (section 1): `close()` waits for the sends already started, which now include
+  those waiting for a slot. The limit being per message, the worst case is about ⌈recipients of the largest
+  message / limit⌉ × connections per user × `REQUEST_TIMEOUT`, rather than all queued recipients / 4.
+- **A keeps its target**, the shared executor, and its first trap is gone: nothing is queued in the executor, so
+  `shutdownNow()` has no tasks to drop. It interrupts every send, including those waiting for a slot
+  (`acquire()` is interruptible), and every future completes, so the `join()` returns.
+- **B doesn't come for free**: that would take an executor per message. On the shared one, it needs per-message
+  bookkeeping for cancelling a message's sends and waiting for them, and the second trap still applies.
 
 ## 5. Open questions
 
