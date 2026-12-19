@@ -581,7 +581,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "The main metric is not bound by the test run. The number of missing deliveries for the selected test run is shown on the right axis as a work-around.",
+      "description": "Share of the time each process spends paused for garbage collection, averaged over 15 s: a 4 s run shows up diluted. Not bound to the selected run: the run's missed deliveries, on the right axis, show roughly when it was.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -634,7 +634,9 @@
                 "value": 80
               }
             ]
-          }
+          },
+          "unit": "percentunit",
+          "min": 0
         },
         "overrides": [
           {
@@ -660,6 +662,22 @@
               {
                 "id": "custom.lineWidth",
                 "value": 3
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "displayName",
+                "value": "missed deliveries"
               }
             ]
           }
@@ -692,11 +710,12 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "editorMode": "builder",
-          "expr": "sched_goroutines_goroutines{service_namespace=\"bitkit/wsgw\"}",
-          "legendFormat": "__auto",
+          "editorMode": "code",
+          "expr": "sum by(service_name) (rate(jvm_gc_duration_seconds_sum{service_name=~\"e2e-(app|gateway|driver)\"}[15s]))",
+          "legendFormat": "{{service_name}}",
           "range": true,
-          "refId": "A"
+          "refId": "A",
+          "interval": "5s"
         },
         {
           "datasource": {
@@ -713,7 +732,7 @@
           "refId": "B"
         }
       ],
-      "title": "Goroutine count",
+      "title": "GC pause time",
       "type": "timeseries"
     },
     {
@@ -803,7 +822,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "The main metric is not bound by the test run. The number of missing deliveries for the selected test run is shown on the right axis as a work-around.",
+      "description": "CPU seconds per second for each process, averaged over 15 s: a 4 s run shows up diluted. Not bound to the selected run: the run's missed deliveries, on the right axis, show roughly when it was.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -856,7 +875,9 @@
                 "value": 80
               }
             ]
-          }
+          },
+          "unit": "short",
+          "min": 0
         },
         "overrides": [
           {
@@ -882,6 +903,22 @@
               {
                 "id": "custom.lineWidth",
                 "value": 3
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "displayName",
+                "value": "missed deliveries"
               }
             ]
           }
@@ -914,11 +951,12 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "editorMode": "builder",
-          "expr": "rate(cpu_classes_cpu_seconds_total{service_namespace=\"bitkit/wsgw\"}[$__rate_interval])",
-          "legendFormat": "__auto",
+          "editorMode": "code",
+          "expr": "sum by(service_name) (rate(jvm_cpu_time_seconds_total{service_name=~\"e2e-(app|gateway|driver)\"}[15s]))",
+          "legendFormat": "{{service_name}}",
           "range": true,
-          "refId": "A"
+          "refId": "A",
+          "interval": "5s"
         },
         {
           "datasource": {
@@ -935,7 +973,7 @@
           "refId": "B"
         }
       ],
-      "title": "CPU seconds",
+      "title": "CPU cores used",
       "type": "timeseries"
     },
     {
@@ -1611,6 +1649,159 @@
       ],
       "title": "Sockets in TIME_WAIT",
       "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "Total over the dashboard's time range, by kind of collection. A major collection covers the whole heap: many of them mean that the heap is nearly full. Pauses of the app and of the gateway both stall pushes.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
+          "mappings": [],
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": 0
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 37
+      },
+      "id": 19,
+      "options": {
+        "displayMode": "basic",
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "maxVizHeight": 300,
+        "minVizHeight": 16,
+        "minVizWidth": 8,
+        "namePlacement": "left",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showUnfilled": true,
+        "sizing": "auto",
+        "valueMode": "text"
+      },
+      "pluginVersion": "12.3.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "sum by(service_name, jvm_gc_action) (jvm_gc_duration_seconds_sum{service_name=~\"e2e-(app|gateway|driver)\"} - (jvm_gc_duration_seconds_sum{service_name=~\"e2e-(app|gateway|driver)\"} offset $__range or jvm_gc_duration_seconds_sum{service_name=~\"e2e-(app|gateway|driver)\"} * 0))",
+          "instant": true,
+          "legendFormat": "{{service_name}}, {{jvm_gc_action}}",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "title": "GC pauses",
+      "type": "bargauge"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "Highest share of the maximum heap still in use after a collection, over the dashboard's time range. Near 100%, the JVM spends its time collecting.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
+          "mappings": [],
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": 0
+              }
+            ]
+          },
+          "unit": "percentunit",
+          "max": 1
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 37
+      },
+      "id": 20,
+      "options": {
+        "displayMode": "basic",
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "maxVizHeight": 300,
+        "minVizHeight": 16,
+        "minVizWidth": 8,
+        "namePlacement": "left",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showUnfilled": true,
+        "sizing": "auto",
+        "valueMode": "text"
+      },
+      "pluginVersion": "12.3.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "max_over_time((sum by(service_name) (jvm_memory_used_after_last_gc_bytes{jvm_memory_type=\"heap\",service_name=~\"e2e-(app|gateway|driver)\"}) / sum by(service_name) (jvm_memory_limit_bytes{jvm_memory_type=\"heap\",service_name=~\"e2e-(app|gateway|driver)\"}))[$__range:5s])",
+          "instant": true,
+          "legendFormat": "{{service_name}}",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "title": "Heap in use after GC, peak",
+      "type": "bargauge"
     }
   ],
   "preload": false,
