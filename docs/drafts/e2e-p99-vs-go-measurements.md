@@ -102,3 +102,41 @@ Other differences from the Go setup, effect not measured:
 
 Whether HTTP/1.1 becomes a limit once the app really sends concurrently is still open:
 see [the plan](e2e-http1-vs-http2-plan.md).
+
+## 5. The same run with the push metrics added (cold JVM)
+
+Run `98e0f93f`, 2026-12-19 19:57, `user-count=128`: 12,559 deliveries, none failed. First run after
+redeploying the gateway and the app, so on cold JVMs. 1 replica of each, Valkey tracking, the 4-thread
+cap still in place.
+
+Delivery duration: mean 2791 ms, max 4436 ms (the dashboard's P99 reads 7742 ms: interpolated, as in
+section 4).
+
+| Per push | Mean (ms) | Max (ms) |
+|---|---|---|
+| Queued in the app | 2599 | 4076 |
+| Tracker lookup | 0.29 | 39 |
+| HTTP round trip | 0.95 | 77 |
+| - gateway handler | 0.32 | 55 |
+| - HTTP overhead (round trip minus handler) | 0.63 | - |
+| Send-lock wait (within the handler) | 0.002 | 6 |
+
+| | App | Gateway |
+|---|---|---|
+| Pushes in flight, mean / peak | 2.6 / 4 | 2.2 / 4 |
+| TCP connections opened, outbound / inbound | 4 / 231 | 103 / 132 |
+| Sockets in TIME_WAIT, peak | 4 | 168 |
+
+Conclusions:
+
+- **Queueing in the app is the delay**: 93% of the mean delivery duration, now measured rather than
+  inferred from logs. The peak of 4 pushes in flight is the 4-thread cap.
+- About 190 ms of the mean delivery duration is in none of these metrics. It falls outside the push
+  itself, e.g. in the driver's request to the app before the sends are queued.
+- **HTTP connections are reused**: the app opened 4 TCP connections for 12,559 pushes.
+- **TIME_WAIT is far from any limit.** The peaks came about 35 s after the run, which fits the JDK
+  `HttpClient` closing idle connections after 30 s (not verified): the app's 4 sockets and 103 of the
+  gateway's 168 match the outbound connections each had opened.
+- **HTTP overhead is the largest measured part of a push**, and with only 4 threads it helps set how fast
+  the queue moves. It is no evidence against HTTP/1.1 yet: it includes Tomcat's own request processing,
+  on a cold JVM.

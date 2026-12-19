@@ -13,6 +13,8 @@ Plan, 2026-12-19. Background: [E2E delivery P99 vs. the Go measurements](e2e-p99
 - Throughput more than doubled during the run (about 1,550/s to 3,700/s), which looks like JVM warm-up.
 
 ## Step 1: add the missing metrics
+Done, 2026-12-19: `1df6444` (app), `e0a0b77` (gateway), `c51f36c` (TCP), `a5cc8c9` (dashboard).
+
 - App, tagged with `runId`: time queued before a send starts, HTTP round trip per push, and pushes in progress.
 - Gateway: push handler duration and pushes in progress. Round trip minus handler time is the HTTP overhead.
 - Record "in progress" as a distribution at each push start: a gauge exported periodically would miss a 4 s run.
@@ -21,6 +23,8 @@ Plan, 2026-12-19. Background: [E2E delivery P99 vs. the Go measurements](e2e-p99
 - The tracker lookup (`e2eapp.conntrack.duration`) and send-lock wait are already measured.
 
 ## Step 2: baseline, with the 4-thread cap still in place
+In progress: the cold run is done (`98e0f93f`, [results](e2e-p99-vs-go-measurements.md#5-the-same-run-with-the-push-metrics-added-cold-jvm)); two warm runs to go.
+
 - Run `user-count=128` three times without redeploying, to separate warm-up from steady state.
 - Record max, mean, drain time and peak concurrent pushes, not just P99.
 
