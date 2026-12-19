@@ -103,40 +103,61 @@ Other differences from the Go setup, effect not measured:
 Whether HTTP/1.1 becomes a limit once the app really sends concurrently is still open:
 see [the plan](e2e-http1-vs-http2-plan.md).
 
-## 5. The same run with the push metrics added (cold JVM)
+## 5. Baseline with the push metrics added: seven runs after one redeploy
 
-Run `98e0f93f`, 2026-12-19 19:57, `user-count=128`: 12,559 deliveries, none failed. First run after
-redeploying the gateway and the app, so on cold JVMs. 1 replica of each, Valkey tracking, the 4-thread
-cap still in place.
+`user-count=128` on 2026-12-19, without redeploying in between. Run 1 was the first after redeploying the
+gateway and the app, so on cold JVMs. 1 replica of each, Valkey tracking, the 4-thread cap still in place.
+No delivery failed.
 
-Delivery duration: mean 2791 ms, max 4436 ms (the dashboard's P99 reads 7742 ms: interpolated, as in
-section 4).
+| # | Run | Started | Deliveries | Delivery mean (ms) | Delivery max (ms) | Drain time (s) | Pushes/s | - first / last quarter |
+|---|---|---|---|---|---|---|---|---|
+| 1 | `98e0f93f` | 19:57 | 12,559 | 2791 | 4436 | 4.18 | 3,002 | 1,835 / 4,373 |
+| 2 | `63e9a9f9` | 20:12 | 12,526 | 1436 | 2554 | 2.54 | 4,933 | 3,721 / 6,081 |
+| 3 | `d169ed80` | 21:16 | 12,239 | 974 | 1744 | 1.72 | 7,096 | 5,605 / 9,043 |
+| 4 | `73b1fa1b` | 21:21 | 12,256 | 1031 | 1927 | 1.91 | 6,419 | 5,952 / 9,291 |
+| 5 | `4fdb1f9e` | 21:23 | 12,233 | 942 | 1674 | 1.58 | 7,725 | 6,219 / 8,965 |
+| 6 | `8fcfe817` | 21:25 | 11,739 | 838 | 1502 | 1.49 | 7,888 | 6,382 / 9,681 |
+| 7 | `58990b89` | 21:27 | 12,458 | 890 | 1615 | 1.61 | 7,757 | 5,889 / 8,864 |
 
-| Per push | Mean (ms) | Max (ms) |
-|---|---|---|
-| Queued in the app | 2599 | 4076 |
-| Tracker lookup | 0.29 | 39 |
-| HTTP round trip | 0.95 | 77 |
-| - gateway handler | 0.32 | 55 |
-| - HTTP overhead (round trip minus handler) | 0.63 | - |
-| Send-lock wait (within the handler) | 0.002 | 6 |
+Drain time is from the first push's response to the last one's, in the app's log. The dashboard's P99,
+interpolated, reads 7742, 3927 and then 1976-1980 ms in every run: from run 3 on it is past the maximum and
+shows nothing but the bucket.
 
-| | App | Gateway |
-|---|---|---|
-| Pushes in flight, mean / peak | 2.6 / 4 | 2.2 / 4 |
-| TCP connections opened, outbound / inbound | 4 / 231 | 103 / 132 |
-| Sockets in TIME_WAIT, peak | 4 | 168 |
+Mean time per push (ms):
+
+| # | Queued in the app | Tracker lookup | HTTP round trip | - gateway handler | - HTTP overhead |
+|---|---|---|---|---|---|
+| 1 | 2599 | 0.29 | 0.95 | 0.32 | 0.63 |
+| 2 | 1282 | 0.16 | 0.58 | 0.21 | 0.37 |
+| 3 | 958 | 0.11 | 0.42 | 0.16 | 0.27 |
+| 4 | 1009 | 0.12 | 0.47 | 0.17 | 0.30 |
+| 5 | 925 | 0.10 | 0.42 | 0.15 | 0.26 |
+| 6 | 832 | 0.10 | 0.39 | 0.16 | 0.23 |
+| 7 | 883 | 0.10 | 0.39 | 0.17 | 0.22 |
+
+HTTP overhead is the round trip minus the handler. The send-lock wait, part of the handler, was 0.002 ms in
+run 1 and under 0.0005 ms after that.
+
+In every run:
+
+- pushes in flight peaked at 4, in the app and in the gateway;
+- the app opened 4 TCP connections, the gateway 99-128;
+- sockets in TIME_WAIT peaked at 4 in the app and 137-171 in the gateway.
 
 Conclusions:
 
-- **Queueing in the app is the delay**: 93% of the mean delivery duration, now measured rather than
+- **Steady state is about 7,800 pushes/s, reached by run 5.** Runs 5-7 are within about 2% of each other. Run 4 was
+  slower because of a dip in its third quarter (4,616/s), not explained.
+- **The cold JVM costs a factor of 2.6** in throughput. So after a redeploy, compare runs 5-7 with these
+  runs 5-7, not single runs.
+- **Queueing in the app is the delay**: 89-99% of the mean delivery duration, now measured rather than
   inferred from logs. The peak of 4 pushes in flight is the 4-thread cap.
-- About 190 ms of the mean delivery duration is in none of these metrics. It falls outside the push
-  itself, e.g. in the driver's request to the app before the sends are queued.
-- **HTTP connections are reused**: the app opened 4 TCP connections for 12,559 pushes.
-- **TIME_WAIT is far from any limit.** The peaks came about 35 s after the run, which fits the JDK
-  `HttpClient` closing idle connections after 30 s (not verified): the app's 4 sockets and 103 of the
-  gateway's 168 match the outbound connections each had opened.
-- **HTTP overhead is the largest measured part of a push**, and with only 4 threads it helps set how fast
-  the queue moves. It is no evidence against HTTP/1.1 yet: it includes Tomcat's own request processing,
-  on a cold JVM.
+- **HTTP connections are reused**: 4 TCP connections per run, for about 12,000 pushes.
+- **TIME_WAIT is far from any limit.** It peaks about 35 s after each run, which fits the JDK `HttpClient`
+  closing idle connections after 30 s (inferred, not verified): each time, the app's 4 sockets and the
+  gateway's second batch match the outbound connections they had opened.
+- **HTTP overhead is the largest measured part of a push**, 56-66% of the round trip, and with only 4 threads
+  it helps set how fast the queue moves. It is no evidence against HTTP/1.1 yet: it includes Tomcat's own
+  request processing.
+- Part of the mean delivery duration is in none of these metrics: 190 and 150 ms in runs 1 and 2, 6-22 ms after
+  that. It falls outside the push itself, e.g. in the driver's request to the app before the sends are queued.

@@ -23,7 +23,9 @@ Done, 2026-12-19: `1df6444` (app), `e0a0b77` (gateway), `c51f36c` (TCP), `a5cc8c
 - The tracker lookup (`e2eapp.conntrack.duration`) and send-lock wait are already measured.
 
 ## Step 2: baseline, with the 4-thread cap still in place
-In progress: the cold run is done (`98e0f93f`, [results](e2e-p99-vs-go-measurements.md#5-the-same-run-with-the-push-metrics-added-cold-jvm)); two warm runs to go.
+Done, 2026-12-19 ([results](e2e-p99-vs-go-measurements.md#5-baseline-with-the-push-metrics-added-seven-runs-after-one-redeploy)).
+Three runs weren't enough: throughput levelled off at about 7,800 pushes/s by run 5. From here on, do seven runs after
+each redeploy and compare runs 5-7.
 
 - Run `user-count=128` three times without redeploying, to separate warm-up from steady state.
 - Record max, mean, drain time and peak concurrent pushes, not just P99.
