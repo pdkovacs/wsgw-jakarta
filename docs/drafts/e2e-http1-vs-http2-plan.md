@@ -54,9 +54,11 @@ was not worked out. New finding: bursts of new connections overflow the gateway'
 ## Step 3c: clear the way for the sweep
 1. Put the 1 GB heap into the k8s files of the gateway and the app (2 GiB limit, `JAVA_TOOL_OPTIONS`). Done,
    2026-12-19.
-2. Set `acceptCount` to 1024 in the gateway and the e2e app, then repeat the seven runs. Expect no growth in
-   `ListenOverflows` and `TCPSynRetrans`, and no 1 s round trips.
-3. Measure the old cap (4 for the whole app) with the 1 GB heap, to see what removing it really gained.
+2. Set `acceptCount` to 1024 in the gateway and the e2e app, then repeat the seven runs. Done, 2026-12-19
+   (`a1839a6`, [results](e2e-p99-vs-go-measurements.md#8-a-longer-accept-queue-no-more-connection-retries)): no more
+   overflows, retries or 1 s round trips.
+3. Measure the old cap (4 for the whole app) with the 1 GB heap, to see what removing it really gained. Use the
+   local throwaway branch `old-cap`: `main` with only `8b2f87f` undone. Compare with section 8 of the results.
 
 ## Step 4: trace HTTP/1.1 under real concurrency
 Only once step 3c is done.

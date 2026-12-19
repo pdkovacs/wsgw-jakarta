@@ -268,3 +268,41 @@ Conclusions:
   with the driver's bulk requests.
 - **This is where HTTP/1.1 matters so far**: it needs one TCP connection per push in flight, which HTTP/2 could
   multiplex over a few. A longer accept queue may be enough to fix it.
+
+## 8. A longer accept queue: no more connection retries
+
+Seven runs of `user-count=128` on 2026-12-19, after redeploying the gateway and the app at `a1839a6`: Tomcat's
+`acceptCount` is 1024 instead of 100. Everything else as in section 7.
+
+| # | Run | Started | Deliveries | Missed | Delivery mean (ms) | Delivery max (ms) | Drain time (s) | Pushes/s |
+|---|---|---|---|---|---|---|---|---|
+| 1 | `575b3e88` | 22:27 | 12,196 | 0 | 1991 | 3386 | 3.10 | 3,934 |
+| 2 | `6f58774d` | 22:29 | 12,151 | 0 | 894 | 1424 | 1.36 | 8,950 |
+| 3 | `41f69f88` | 22:31 | 12,028 | 0 | 558 | 1093 | 1.07 | 11,217 |
+| 4 | `00e3a536` | 22:33 | 12,411 | 0 | 470 | 863 | 0.84 | 14,760 |
+| 5 | `24a99ee0` | 22:35 | 12,384 | 0 | 586 | 1132 | 1.09 | 11,327 |
+| 6 | `c660e23c` | 22:37 | 12,090 | 0 | 462 | 959 | 0.93 | 12,933 |
+| 7 | `72c24310` | 22:39 | 12,096 | 0 | 537 | 917 | 0.88 | 13,690 |
+
+Mean time per push (ms), the slowest HTTP round trip (ms), and garbage collection pauses per run:
+
+| # | Queued in the app | Tracker lookup | HTTP round trip | - gateway handler | - HTTP overhead | Slowest round trip | GC, app + gateway (s) |
+|---|---|---|---|---|---|---|---|
+| 1 | 1823 | 17.6 | 104 | 31 | 73 | 499 | 1.46 + 0.91 |
+| 2 | 823 | 2.8 | 50 | 27 | 22 | 379 | 0.28 + 0.45 |
+| 3 | 521 | 2.1 | 38 | 20 | 18 | 395 | 0.30 + 0.23 |
+| 4 | 419 | 1.5 | 28 | 17 | 11 | 128 | 0.20 + 0.13 |
+| 5 | 544 | 4.8 | 34 | 19 | 15 | 211 | 0.27 + 0.24 |
+| 6 | 426 | 1.3 | 29 | 18 | 11 | 162 | 0.25 + 0.14 |
+| 7 | 502 | 1.6 | 32 | 20 | 12 | 239 | 0.17 + 0.22 |
+
+`ListenOverflows` and `TCPSynRetrans` stayed at 0 in both pods through all seven runs, although the app still
+opened 512 connections in each and reached 512 pushes in flight.
+
+Conclusions:
+
+- **The accept queue was the cause of the 1 s round trips**: neither they nor the retries came back.
+- **The gain is mostly consistency**: the fastest run is about as fast as in section 7 (0.84 s against 0.88 s), but
+  the drain time of runs 5-7 is now 0.88-1.09 s instead of 0.95-1.54 s.
+- **Against the baseline of section 5, the drain is about 40% shorter.** Whether that comes from removing the cap
+  or from the larger heap is still open, until the old cap has been measured with the 1 GB heap.
