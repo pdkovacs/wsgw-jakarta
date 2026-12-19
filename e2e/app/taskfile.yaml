@@ -2,7 +2,7 @@ version: "3"
 
 tasks:
   lib:
-    desc: Refresh target/lib (runtime dependency jars); skipped unless a pom.xml changed
+    desc: Refresh target/lib (runtime dependency jars); skipped unless a pom.xml or a sibling module it contains changed
     method: timestamp
     sources:
       - ../../pom.xml
@@ -11,6 +11,10 @@ tasks:
       - ../../wsgw-contract/pom.xml
       - ../common/pom.xml
       - pom.xml
+      # The sibling modules are in target/lib as jars
+      - ../../wsgw-common/src/main/**/*
+      - ../../wsgw-contract/src/main/**/*
+      - ../common/src/main/**/*
     generates:
       - target/lib/.stamp
     cmds:
