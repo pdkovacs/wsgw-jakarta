@@ -161,3 +161,58 @@ Conclusions:
   request processing.
 - Part of the mean delivery duration is in none of these metrics: 190 and 150 ms in runs 1 and 2, 6-22 ms after
   that. It falls outside the push itself, e.g. in the driver's request to the app before the sends are queued.
+
+## 6. The limit per message instead of per app: slower
+
+Seven runs of `user-count=128` on 2026-12-19, after redeploying the gateway and the app at `8b2f87f`: at most
+4 concurrent sends per message, as in Go, so up to 512 at once, instead of 4 for the whole app. Everything else
+as in section 5.
+
+| # | Run | Started | Deliveries | Missed | Delivery mean (ms) | Delivery max (ms) | Drain time (s) | Pushes/s |
+|---|---|---|---|---|---|---|---|---|
+| 1 | `e2e5f9fe` | 21:44 | - | - | - | - | - | - |
+| 2 | `79a16320` | 21:46 | 12,279 | 2,373 | 2879 | 4995 | 14.56 | 685 |
+| 3 | `36b3a7bc` | 21:48 | 12,195 | 0 | 2613 | 4727 | 4.62 | 2,639 |
+| 4 | `569b5c29` | 21:50 | 12,509 | 0 | 2384 | 4472 | 4.39 | 2,852 |
+| 5 | `3609fed7` | 21:52 | 11,926 | 57 | 1810 | 3360 | 3.28 | 3,615 |
+| 6 | `34ce5b3c` | 21:54 | 12,154 | 0 | 2424 | 4540 | 4.44 | 2,739 |
+| 7 | `04471d72` | 21:56 | 12,246 | 0 | 2222 | 4049 | 3.94 | 3,105 |
+
+Mean time per push (ms), and garbage collection pauses per run:
+
+| # | Queued in the app | Tracker lookup | HTTP round trip | - gateway handler | - HTTP overhead | GC, app + gateway (s) |
+|---|---|---|---|---|---|---|
+| 3 | 2305 | 7.6 | 161 | 62 | 100 | 2.56 + 2.54 |
+| 4 | 2178 | 7.0 | 153 | 64 | 90 | 2.13 + 2.50 |
+| 5 | 1685 | 5.3 | 104 | 28 | 76 | 1.76 + 1.27 |
+| 6 | 2266 | 9.5 | 158 | 62 | 97 | 2.26 + 2.26 |
+| 7 | 1899 | 6.7 | 132 | 58 | 74 | 1.92 + 2.14 |
+| Section 5, run 7 | 883 | 0.10 | 0.39 | 0.17 | 0.22 | 0.03 + 0.29 |
+
+The GC numbers (`jvm_gc_duration_seconds`) cover 25 s around each run. Run 7 had 24 full collections in the app
+and 46 in the gateway, against 0 and 7 in the baseline's run 7. After a collection, up to 72 MB of the app's and
+111 MB of the gateway's 126 MB heap were still in use (baseline: 51 and 60 MB).
+
+Pushes in flight peaked at 508-512 in the app and in the gateway. The app opened about 512 TCP connections per
+run, and its sockets in TIME_WAIT peaked at 489-512 (gateway: 168-317).
+
+Failures:
+
+- Run 1: 29 of 128 users failed to connect, with a 502 from the gateway. The app finished starting in that same
+  second; its deployment has no readiness probe.
+- Run 2: a bulk send took longer than the driver's 5 s request timeout, so the driver gave up. The app's pushes
+  that timed out after 10 s fit connections that were gone by then (inferred).
+- Run 5: 57 pushes failed with `HTTP/1.1 header parser received no bytes`, all within about 10 ms, a second into
+  the run. Not explained.
+
+Conclusions:
+
+- **The cap was not what limited throughput.** Pushes did queue for it, but without it the drain time rose from
+  about 1.5 s to 3.3-4.6 s. It also kept the app and the gateway out of a worse bottleneck.
+- **That bottleneck is probably garbage collection**, with the heaps nearly full. A full collection stops the
+  whole process, and a push stalls whenever either side is paused. Run by run, the two sides' pauses add up to
+  roughly the drain time, and the run with the fewest (5) was the fastest. To be confirmed with a larger heap.
+- **CPU is not the limit**: the app and the gateway used about 10 CPU-seconds in run 7, on 16 cores.
+- **Nothing points at HTTP/1.1 itself**: the tracker lookup doesn't use HTTP, and it slowed down at least 50-fold
+  too. An indirect effect is possible: HTTP/1.1 needs one TCP connection per push in flight, and each takes heap.
+  How much is not measured.

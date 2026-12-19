@@ -31,11 +31,25 @@ each redeploy and compare runs 5-7.
 - Record max, mean, drain time and peak concurrent pushes, not just P99.
 
 ## Step 3: remove the cap
+Done, 2026-12-19 (`8b2f87f`, [results](e2e-p99-vs-go-measurements.md#6-the-limit-per-message-instead-of-per-app-slower)).
+Drain time rose instead of falling, so the cap was not what limited throughput. Probably garbage collection does.
+
 - Limit to 4 concurrent sends per message, as in Go, using virtual threads and a per-message semaphore.
 - Make the limit an env setting, so it can be swept without rebuilding.
 - Expect drain time to fall clearly. If it doesn't, the queueing explanation is wrong and I stop there.
 
+## Step 3b: is it garbage collection?
+- Change only the heap of the app and the gateway: 2 GiB pod limit, `-Xmx1g`, still SerialGC (pinned, as the JVM
+  would pick G1 at that size).
+- Seven runs, compare runs 5-7 with those of step 3.
+- If GC is the cause, its pauses nearly vanish and drain time falls well below 3 s. If the pauses vanish but
+  drain time doesn't fall, it is something else.
+- In the gateway, compare the heap in use at 4 and at 512 pushes in flight: a measure of what a TCP connection
+  per push costs.
+
 ## Step 4: trace HTTP/1.1 under real concurrency
+Only once step 3b has explained step 3.
+
 - Sweep the limit: 1, 4, 16 per message (up to 128, 512, 2048 concurrent pushes).
 - At each step, read the split from the dashboard: queueing, tracker lookup, HTTP overhead, gateway handler.
 - HTTP/1.1 is to blame only if HTTP overhead or new connections grow with concurrency while the CPU has headroom.
