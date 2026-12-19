@@ -7,7 +7,7 @@ field with the measurements in the Go repo (`pdkovacs/wsgw`, `test/e2e/doc/DONE.
 
 Yes, if the Java driver is the source.
 
-- Panel query (`e2e/grafana-dashboards/WSGW End-to-End Test Results-1769334112550.json`):
+- Panel query (`e2e/grafana-dashboards/WSGW End-to-End Test Results Jakarta-1769334112550.json`):
   `histogram_quantile(0.99, sum by(le) (ws_e2e_test_delivery_duration_ms_bucket{runId="$runId"}))`.
 - `Monitoring.java` records `duration.toNanos() / 1_000_000.0` into `ws.e2e.test.delivery.duration.ms`,
   with bucket boundaries 1 to 16000.
