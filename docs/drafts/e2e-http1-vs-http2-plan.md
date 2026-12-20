@@ -4,7 +4,8 @@ Plan, 2026-12-19. Background: [E2E delivery P99 vs. the Go measurements](e2e-p99
 
 **Answer, 2026-12-20: no.** The app-wide cap, the small heap and the JVM's warm-up made the first runs slow. In the Go
 version, HTTP/1.1 is at least as fast as HTTP/2 once the connection pool fits the load (step 5). Java's gap to Go
-came largely from its garbage collector: with G1 instead of SerialGC it is 6% at 128 users and 20% at 256 (step 6).
+came from its garbage collector (step 6) and from the way it wrote its logs. With both changed, Java is faster than Go:
+45% at 128 users, 25% at 256 ([results](e2e-p99-vs-go-measurements.md#15-logging-from-a-background-thread-java-is-faster-than-go)).
 
 ## What your 128-user run (`87e18088`) already shows
 - Pooling is not the problem: the app pod has opened 10 TCP connections in its whole life, for 12,439 pushes.
@@ -126,13 +127,13 @@ Done for G1, 2026-12-20 ([results and reasoning](e2e-p99-vs-go-measurements.md#1
 - **SerialGC is the "before"** (section 12 of the results): pauses in the app and the gateway added up to 44% of the
   drain time at 128 users and 53% at 256.
 - **G1 is the JVM's default for our pods**, and now the baseline for the comparison with Go. It made Java 20% faster at
-  128 users and 39% at 256. Java is still 6% and 20% slower than Go.
+  128 users and 39% at 256. Java was then still 6% and 20% slower than Go.
 - **G1 stays the choice for production**, even if another collector drains faster: a gateway should respond evenly.
 - Optional: ParallelGC (`-XX:+UseParallelGC -Xmx1g`), seven runs at 128 users, then four at 256. It shows how much
   throughput G1 costs us for its short pauses.
-- Open: the k8s files still set SerialGC. Redeploying from them brings it back.
-- Possible next steps: repeat the rounds with 1 and 16 sends at a time with G1; find out where the garbage comes from,
-  starting with [logging](gateway-debug-logging-cost.md).
+- The k8s files set G1 since `254b6c3`.
+- Possible next steps: repeat the rounds with 1 and 16 sends at a time with G1. Where the garbage came from
+  has been found out: mostly from [logging](gateway-debug-logging-cost.md).
 
 ## Keep constant, or test separately
 - DEBUG JSON logging ([its own draft](gateway-debug-logging-cost.md)), the 1 GB heap with SerialGC (126 MB up to step 3), and 1 app replica against Go's 3.

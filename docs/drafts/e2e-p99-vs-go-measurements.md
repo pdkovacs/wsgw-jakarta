@@ -683,3 +683,65 @@ Flight Recorder samples single allocations (`jdk.ObjectAllocationSample`), each 
 the number of bytes the thread has allocated since its last sample. The areas come from the package names in the stack
 trace: it counts as logging if Logback, SLF4J or the Logstash encoder appear anywhere in it, otherwise as the area
 closest to the allocation. There were about 3,600 samples per process, so shares around 1% mean nothing.
+
+## 15. Logging from a background thread: Java is faster than Go
+
+Two rounds on 2026-12-20, the same as with G1 in section 13, with two changes to the code:
+- The gateway and the app write their logs from a background thread (`33b079c`). This is the one expected to matter.
+- The gateway reads a message in one go, instead of line by line (`188b45d`, `31b6e1a`).
+
+Nothing was missed, and there were no errors, retries or overflows. Pushes per second, averages of the warm runs:
+
+| | Java before (G1) | Java now | Go, HTTP/1.1, pool of 1024 | Java now against Go |
+|---|---|---|---|---|
+| **128 users** | 15,352 | 23,654 | 16,285 | 45% faster |
+| **256 users** | 15,496 | 24,281 | 19,448 | 25% faster |
+
+**Checked independently.** These speeds are calculated from the app's log lines, and the logging is what changed. The
+driver measures with its own clock, and agrees. It also counted as many deliveries as there were log lines.
+
+| Slowest delivery, measured by the driver | Before | Now |
+|---|---|---|
+| 128 users | 0.82 s | 0.55 s |
+| 256 users | 3.21 s | 2.07 s |
+
+Standing still, as in section 13:
+
+| | Before | Now | Pushes/s outside the gaps, before | Now |
+|---|---|---|---|---|
+| 128 users | 13% | 3% | 17,570 | 24,470 |
+| 256 users | 13% | 7% | 17,742 | 26,000 |
+
+### Conclusions
+
+- **Logging was what limited Java's throughput**, the way it was written: every push waited for the console, and created
+  new buffers for the log encoder. All lines are still logged.
+- **Waiting for the console probably cost more than the garbage.** The pauses got shorter, but the pushes are also
+  about 40% faster between them. These rounds don't separate the two effects.
+- **It also explains why throughput levelled off** whatever the number of pushes in flight (section 10): they all shared
+  the console.
+
+### The comparison with Go is not quite even
+
+- As far as we know, Go also writes its logs synchronously, so the same change might help there too. Not tried.
+- Java has more memory: 2 GiB per pod, against 1 GiB for Go's gateway and 500 MB for its app.
+- Java has to warm up. Its first run did 5,799 pushes/s, and only from the third did it overtake Go. Go is fast from the
+  start.
+
+<details><summary>All runs</summary>
+
+| Round | # | Run | Started | Pushes | Drain time (s) | Pushes/s | New connections | TIME_WAIT, app | TIME_WAIT, gateway |
+|---|---|---|---|---|---|---|---|---|---|
+| 128 | 1 | `1064f9cc` | 19:56 | 12,277 | 2.12 | 5,799 | 512 | 512 | 232 |
+| 128 | 2 | `8781794e` | 19:58 | 12,050 | 1.09 | 11,021 | 512 | 512 | 255 |
+| 128 | 3 | `bc26b6fd` | 20:00 | 12,186 | 0.61 | 20,070 | 512 | 512 | 249 |
+| 128 | 4 | `003bf3a6` | 20:02 | 12,244 | 0.63 | 19,521 | 512 | 512 | 251 |
+| 128 | 5 | `023a1482` | 20:04 | 12,062 | 0.50 | 24,336 | 512 | 512 | 244 |
+| 128 | 6 | `19ca48af` | 20:06 | 12,149 | 0.52 | 23,579 | 512 | 512 | 255 |
+| 128 | 7 | `6fd76f95` | 20:08 | 11,944 | 0.52 | 23,046 | 512 | 512 | 252 |
+| 256 | 1 | `78ddae3a` | 20:10 | 48,550 | 2.47 | 19,643 | 1,024 | 1,024 | 508 |
+| 256 | 2 | `b7e2d586` | 20:12 | 48,728 | 2.16 | 22,589 | 1,024 | 1,024 | 500 |
+| 256 | 3 | `bfdcd9f5` | 20:14 | 49,418 | 1.97 | 25,051 | 1,024 | 1,024 | 508 |
+| 256 | 4 | `208fb12f` | 20:16 | 48,647 | 1.93 | 25,202 | 1,024 | 1,024 | 503 |
+
+</details>

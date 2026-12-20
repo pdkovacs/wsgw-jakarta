@@ -3,10 +3,13 @@
 Draft, 2026-12-20. Split off from [the HTTP/1.1 investigation](e2e-http1-vs-http2-plan.md), to keep that one
 focused.
 
-**Update, 2026-12-20:** a Flight Recorder recording shows that logging creates more garbage than anything else, 48% in
+**Answer, 2026-12-20: yes, the way it was written.** With the logs written from a background thread, and all debug lines
+kept, Java went from about 15,400 to about 24,000 pushes/s, and is now faster than Go ([results](e2e-p99-vs-go-measurements.md#15-logging-from-a-background-thread-java-is-faster-than-go)).
+
+**What led there:** a Flight Recorder recording shows that logging creates more garbage than anything else, 48% in
 the gateway and 33% in the app, and that pushes queue for the console
 ([results](e2e-p99-vs-go-measurements.md#14-where-javas-garbage-comes-from-mostly-buffers-that-are-used-for-one-push)).
-How much speed that costs is still open. The [plan](#plan-less-garbage) below covers logging and the other causes found.
+The [plan](#plan-less-garbage) below covers logging and the other causes found.
 
 ## Why it is a suspect
 - With the cap and the small heap out of the way, throughput levels off at about 13,000-14,000 pushes/s, whether
@@ -59,7 +62,7 @@ message to the client instead would hold the connection's send lock while the bo
 halfway would leave the client with half a message.
 
 ### 2. Write the logs from a background thread (gateway and app)
-Written, 2026-12-20; its rounds are still to come.
+**Done**, 2026-12-20 (`33b079c`), measured together with step 1 ([results](e2e-p99-vs-go-measurements.md#15-logging-from-a-background-thread-java-is-faster-than-go)): 54% faster at 128 users, 57% at 256.
 
 Put an asynchronous appender in front of the console, in both `logback.xml` files. One long-lived thread then encodes
 and writes all lines: it can reuse its buffers, and pushes no longer queue for the console. Saves about 22 KB per push
@@ -108,5 +111,6 @@ threads, which is off by default in our versions. Measured for one message of 30
 Saves about 13 KB per push, in the test app only. The gateway doesn't use Jackson for messages.
 
 ### Afterwards
-Record once more with Flight Recorder, to check that the garbage is gone. If Java is still clearly slower than Go, a
-CPU profile is next.
+Java is faster than Go since step 2, so steps 3 and 4 are optional now. Together they would save about 28 KB per push.
+From here on, compare with section 15 of the results: 23,654 pushes/s at 128 users, 24,281 at 256. Another recording with
+Flight Recorder would show how much garbage is left.
