@@ -39,7 +39,8 @@ One change at a time, each with the same rounds as in section 13 of the results 
 at 256), and each in its own commit. Compare with section 13: 15,352 pushes/s at 128 users, 15,496 at 256.
 
 ### 1. Read the message in one go (gateway)
-Written, 2026-12-20; its rounds are still to come. This was also a bug fix (`188b45d`). `MessageRequest.handlePush` read
+Written, 2026-12-20. It gets no rounds of its own: its effect is expected to be too small to see, so it is measured
+together with step 2. This was also a bug fix (`188b45d`). `MessageRequest.handlePush` read
 the message with `getReader().lines()`, which changed it:
 - **Accented characters were garbled** if the `Content-Type` had no `charset`, as with our own e2e app: Tomcat then
   assumes ISO-8859-1. `árvíz` arrived as `Ã¡rvÃ­z`. The load test didn't notice, because its messages are ASCII only.
@@ -58,6 +59,8 @@ message to the client instead would hold the connection's send lock while the bo
 halfway would leave the client with half a message.
 
 ### 2. Write the logs from a background thread (gateway and app)
+Written, 2026-12-20; its rounds are still to come.
+
 Put an asynchronous appender in front of the console, in both `logback.xml` files. One long-lived thread then encodes
 and writes all lines: it can reuse its buffers, and pushes no longer queue for the console. Saves about 22 KB per push
 in the gateway and 17 KB in the app.
@@ -75,7 +78,25 @@ Logback's own `AsyncAppender` would do, but not with its default settings:
   missing, and our measurements count the app's DEBUG lines.
 - **`queueSize` must be larger** than the default 256, for example 8192.
 - **A full queue** makes the pushes wait again, as now (`neverBlock` stays false). No lines are lost.
-- **At shutdown** the queue has to be written out, or the last lines are lost. In a crash they are lost anyway.
+- **At shutdown** the queue has to be written out, or the last lines are lost: both `Main` classes stop Logback as
+  their very last step. In a crash they are lost anyway.
+
+`BackgroundLoggingTest` checks that a burst larger than the queue loses no lines. With the default
+`discardingThreshold`, 72% of them were lost.
+
+**Synchronous logging stays possible**, for audit logging for example: a logger attached to the `JSON` appender
+directly has written its line when the call returns. `logback.xml` shows how. Each such line costs the full set of
+buffers again, so it isn't meant for every push.
+
+Measured with 1,024 virtual threads at a time, 4 lines each, and nothing else running:
+
+| | Before | Background thread |
+|---|---|---|
+| Lines per second | 273,000 | 564,000 |
+| Allocated per push | 25.7 KB | 6.7 KB |
+
+The encoder library's own background appender was no option: it relies on `sun.misc.Unsafe` methods that are about to be
+removed from the JDK, and in a quick trial its lines never arrived (not looked into).
 
 ### 3. Keep more connection handlers in Tomcat (gateway)
 Set `processorCache` on the connector in `Wsgw.java`, next to `acceptCount`. `-1` keeps them all, in line with
