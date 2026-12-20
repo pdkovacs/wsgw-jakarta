@@ -490,6 +490,9 @@ Conclusions:
 
 ## 12. Java at 256 users: the gap to Go widens, and garbage collection is a likely reason
 
+> **Note:** these rounds used SerialGC, which is not the JVM's default for pods of this size, while Go used its
+> default. With G1 the gap is much smaller, see [section 13](#13-g1-instead-of-serialgc-20-39-faster-and-closer-to-go).
+
 Two rounds on 2026-12-20, with the setup of section 8 (4 sends at a time per message, 1 GB heap, `acceptCount`
 1024): seven runs at 128 users to warm up, then four at 256. Nothing was missed, and there were no errors, retries or
 overflows. The app opened 4 connections per user in each run (512 and 1,024), all of them in TIME_WAIT later on.
@@ -539,5 +542,91 @@ Conclusions:
 | 256 | 2 | `50b6bd54` | 13:50 | 49,547 | 4.59 | 10,795 | 1,024 | 1,024 | 401 |
 | 256 | 3 | `63bf22ab` | 13:52 | 48,741 | 4.29 | 11,368 | 1,024 | 1,024 | 370 |
 | 256 | 4 | `0dab2910` | 13:54 | 47,955 | 4.29 | 11,183 | 1,024 | 1,024 | 403 |
+
+</details>
+
+## 13. G1 instead of SerialGC: 20-39% faster, and closer to Go
+
+Two rounds on 2026-12-20, the same as in section 12 except for the collector: `-XX:+UseG1GC -Xmx1g` instead of
+`-XX:+UseSerialGC -Xmx1g` in the gateway and the app. Nothing was missed, and there were no errors, retries or
+overflows.
+
+**Why G1:** SerialGC was never chosen on its merits. The JVM picks it for small pods, like our original ones with
+500 MB. For the heap test (section 7) it was then fixed, to change only the heap, and it stayed. G1 is what the JVM
+picks for the pods we have now (2 GiB), so it is Java's default here. Go also ran with its default GC settings
+(`GOGC` 100, no memory limit), so this is the fairer comparison.
+
+Pushes per second, averages of the warm runs:
+
+| | SerialGC | G1 | Go, HTTP/1.1, pool of 1024 | G1 slower than Go by |
+|---|---|---|---|---|
+| **128 users** | 12,744 | 15,352 | 16,285 | 6% |
+| **256 users** | 11,115 | 15,496 | 19,448 | 20% |
+
+### Separating the pauses from the rest
+
+While the app or the gateway stands still, no pushes are logged. Adding up all gaps of 10 ms or more between two
+pushes therefore shows how long a run stood still, and how fast it was the rest of the time:
+
+| | Standing still | Longest gap (ms) | Pushes/s outside the gaps |
+|---|---|---|---|
+| **128 users**: SerialGC | 36% | 161 | 19,843 |
+| G1 | 13% | 18 | 17,570 |
+| Go | 1% | 14 | 16,457 |
+| **256 users**: SerialGC | 52% | 310 | 22,976 |
+| G1 | 13% | 50 | 17,742 |
+| Go | 0% | 12 | 19,506 |
+
+- With SerialGC at 256 users, the gaps add up to 2.27 s per run and the GC metrics to 2.31 s, so the gaps are almost
+  certainly the collections. They were not matched one by one; that would take a GC log (`-Xlog:gc`).
+- With G1, the GC metrics add up to more than the gaps (0.71 s against 0.40 s at 256 users): they also count pauses
+  under 10 ms, and pauses of the two processes that overlap.
+- The speed outside the gaps is probably somewhat too high: while one side stands still, work can pile up for the
+  other, and then goes through in a burst.
+
+### Conclusions
+
+- **The collector was a large part of Java's gap to Go**: it shrank from 22% to 6% at 128 users, and from 43% to 20%
+  at 256.
+- **The pauses are not all of it.** At 256 users, G1 is about 9% slower than Go even outside the gaps. G1 also works
+  alongside the program, and that costs speed too. SerialGC was faster between its pauses.
+- **The speeds measured with SerialGC (sections 5-10 and 12) should no longer be compared with Go's.** Among
+  themselves they show which variant is better *with SerialGC*. That 1 and 4 sends at a time are equally fast
+  (section 10) may not hold with G1. What does not depend on the collector still holds: the number of connections,
+  the sockets in TIME_WAIT, and the accept-queue overflows.
+- **Not looked into yet: how much garbage we create.** Less garbage means fewer collections, whichever collector is
+  used. The debug logging is one candidate ([its own draft](gateway-debug-logging-cost.md)); an allocation profile
+  would show where the garbage comes from.
+
+### Which collector for production: G1, even if ParallelGC drains faster
+
+The gateway holds the connections of many users, and every pause delays all of them at once. It should respond evenly.
+
+| | Pauses | Good for |
+|---|---|---|
+| SerialGC | long: one thread does everything, and the program waits | small heaps, one CPU |
+| ParallelGC | shorter, with many threads, but the program still waits for every collection, and longer as the heap grows | the most work done in total |
+| **G1** | **short**: up to 18 ms in the warm runs at 128 users, up to 50 ms at 256 | a balance of both |
+| ZGC | usually under 1 ms, for more CPU and memory | the shortest pauses |
+
+Drain time measures only the total throughput, so it does not show what a long pause costs the users. A round with
+ParallelGC would show how much throughput G1 costs us in exchange for its short pauses. It would not be a reason to
+switch. ZGC is worth a look if G1's pauses ever turn out to be too long.
+
+<details><summary>All runs</summary>
+
+| Round | # | Run | Started | Pushes | Drain time (s) | Pushes/s | New connections | TIME_WAIT, app | TIME_WAIT, gateway |
+|---|---|---|---|---|---|---|---|---|---|
+| 128 | 1 | `c7a39c8d` | 16:27 | 12,226 | 2.32 | 5,263 | 512 | 512 | 169 |
+| 128 | 2 | `b7beb484` | 16:29 | 12,889 | 1.33 | 9,661 | 512 | 512 | 187 |
+| 128 | 3 | `1632cb26` | 16:31 | 12,076 | 0.87 | 13,840 | 512 | 512 | 181 |
+| 128 | 4 | `0c05267b` | 16:33 | 12,042 | 0.87 | 13,850 | 512 | 512 | 177 |
+| 128 | 5 | `5cd4e960` | 16:35 | 12,030 | 0.80 | 14,951 | 512 | 512 | 161 |
+| 128 | 6 | `a0b0f5ad` | 16:37 | 12,006 | 0.76 | 15,774 | 512 | 512 | 205 |
+| 128 | 7 | `fd621257` | 16:39 | 12,198 | 0.80 | 15,332 | 512 | 512 | 150 |
+| 256 | 1 | `2f26d1c0` | 16:41 | 49,260 | 3.16 | 15,585 | 1,024 | 1,024 | 326 |
+| 256 | 2 | `18c3b4eb` | 16:43 | 49,414 | 3.20 | 15,422 | 1,024 | 1,024 | 221 |
+| 256 | 3 | `151a895a` | 16:45 | 47,599 | 3.09 | 15,421 | 1,024 | 1,024 | 363 |
+| 256 | 4 | `58d601b7` | 16:47 | 48,510 | 3.10 | 15,646 | 1,024 | 1,024 | 497 |
 
 </details>
