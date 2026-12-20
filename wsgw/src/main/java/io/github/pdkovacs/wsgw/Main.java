@@ -1,8 +1,10 @@
 package io.github.pdkovacs.wsgw;
 
+import ch.qos.logback.classic.LoggerContext;
 import io.github.pdkovacs.wsgw.config.Otel;
 import io.github.pdkovacs.wsgw.logging.CtxLogger;
 import io.opentelemetry.instrumentation.micrometer.v1_5.OpenTelemetryMeterRegistry;
+import org.slf4j.LoggerFactory;
 import org.slf4j.bridge.SLF4JBridgeHandler;
 
 public class Main {
@@ -19,19 +21,29 @@ public class Main {
         try {
             int port = wsgw.start();
             // The one place both are released: on SIGTERM or System.exit, server first,
-            // so that metrics recorded while stopping still get flushed
+            // so that metrics recorded while stopping still get flushed, and logging last
             Runtime.getRuntime().addShutdownHook(new Thread(() -> {
                 try {
                     wsgw.stop();
                 } finally {
-                    otel.close();
+                    try {
+                        otel.close();
+                    } finally {
+                        stopLogging();
+                    }
                 }
             }));
             logger.with("port", port).info("Listening");
             wsgw.await();
         } catch (Exception e) {
             logger.error("Top-level application error", e);
+            stopLogging();
             System.exit(1);
         }
+    }
+
+    // Log lines are written in the background (logback.xml): without this, the last ones would be lost
+    private static void stopLogging() {
+        ((LoggerContext) LoggerFactory.getILoggerFactory()).stop();
     }
 }

@@ -12,8 +12,26 @@
         <encoder class="net.logstash.logback.encoder.LogstashEncoder"/>
     </appender>
 
-    <root level="INFO">
+    <!-- For ordinary logging: one background thread encodes and writes the lines. The encoder keeps its buffers
+         per thread: on the virtual threads that handle the pushes, and end with them, it would create new ones
+         for every push.
+         Main stops logback last, which writes out the lines still queued. A crash loses them.
+
+         Lines that must be written before the program goes on, as in audit logging, go to JSON directly:
+             <logger name="audit" level="INFO" additivity="false">
+                 <appender-ref ref="JSON"/>
+             </logger>
+         Both can be used side by side, but a direct line can overtake those still queued. -->
+    <appender name="BACKGROUND" class="ch.qos.logback.classic.AsyncAppender">
+        <queueSize>8192</queueSize>
+        <!-- 0: drop nothing. By default, DEBUG and INFO lines are dropped once the queue is 80% full.
+             When it is full, logging waits. -->
+        <discardingThreshold>0</discardingThreshold>
         <appender-ref ref="JSON"/>
+    </appender>
+
+    <root level="INFO">
+        <appender-ref ref="BACKGROUND"/>
     </root>
 
     <logger name="io.github.pdkovacs.wsgw" level="DEBUG"/>
