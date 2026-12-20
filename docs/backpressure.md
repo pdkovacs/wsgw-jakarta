@@ -43,25 +43,23 @@ suffix.
 | Meter | Micrometer name | Prometheus exposition |
 |---|---|---|
 | `Counter` | `wsgw.registration.waits` | `wsgw_registration_waits_total` |
-| `Timer` | `wsgw.send_lock.wait` | `wsgw_send_lock_wait_seconds_count`, `…_sum`, `…_max` |
+| `Timer` | `wsgw.send_lock.wait` | `wsgw_send_lock_wait_seconds_count`, `…_seconds_sum`, `…_max_seconds` |
 | `Counter` | `wsgw.connect.timeouts` | `wsgw_connect_timeouts_total` |
 | `Gauge` | `wsgw.connect.inflight` | `wsgw_connect_inflight` |
-| `Timer` (with percentiles) | `wsgw.connect.latency` | `wsgw_connect_latency_seconds_count`, `…_sum`, `…_max`, plus `wsgw_connect_latency_seconds{quantile="0.9"}` |
+| `Timer` (with buckets) | `wsgw.push.duration` | `wsgw_push_duration_seconds_count`, `…_seconds_sum`, `…_max_seconds`, plus `…_seconds_bucket` |
 
 Tags ride along as labels, so the send-lock timer above is queried as
 `wsgw_send_lock_wait_seconds_count{flow="push",site="gw_to_client"}`.
 
-The last row is the one Timer configured to publish a percentile, because that
-percentile is read back **in-process** to size the admission `Retry-After`
-(§2.4.1) rather than only exported. The exported `quantile` series is computed
-inside one gateway process and is not aggregable across gateway instances; that
-is not a live concern while wsgw runs as a single instance per application, but
-it is the reason this meter's exposition differs from `wsgw.send_lock.wait`'s.
+The last row is the one Timer with histogram buckets of its own, so it is the only
+one whose quantiles can be queried. No meter is exported with a ready-made
+`quantile` series, `wsgw.connect.latency` included, although its `0.9` quantile is
+meant to size the admission `Retry-After` (§2.4.1).
 
 So a name from this document is not always paste-able into a Prometheus query —
 derive it, or read it off the exporter. Note also that a *statistic* is not a
-series: a `Timer` such as `wsgw.send_lock.wait` exposes `_count`, `_sum` and
-`_max`, so its mean wait is `_sum` divided by `_count` and has no series of its
+series: a `Timer` such as `wsgw.send_lock.wait` exposes its count, sum and
+maximum, so its mean wait is `_sum` divided by `_count` and has no series of its
 own. This document names the meter and leaves the statistic to the query.
 
 ---
@@ -342,7 +340,7 @@ further pushes to the same connection queue behind it.
 | Knob | Controls |
 |---|---|
 | `sendLockTimeout` | How long a push — over a fully functional WebSocket connection — can accumulate on `wsgw.send_lock.wait` before failing with 429. The push-congestion budget proper. |
-| `sendLockTimeoutCountWindow` / `sendLockTimeoutsPreemptThreshold` | Send-lock timeouts *on one connection* within a rolling window of `sendLockTimeoutCountWindow` above which the gateway sheds further pushes to **that connection** with 503, once the count exceeds `sendLockTimeoutsPreemptThreshold`. One metric counts toward it: `wsgw.send_lock.timeouts`. Note this is a different knob pair from §2.4.1's, which refuses *new* connections; the two never refer to each other, and neither one's breach affects the other's flow. |
+| `sendLockTimeoutCountWindow` / `sendLockTimeoutsPreemptThreshold` | Send-lock timeouts *on one connection* are counted in consecutive windows of `sendLockTimeoutCountWindow`; once the count within a window exceeds `sendLockTimeoutsPreemptThreshold`, the gateway sheds further pushes to **that connection** with 503. The windows are fixed, not sliding: the count restarts from zero when a window ends, so a burst that straddles two windows is counted as two smaller ones. One metric counts toward it: `wsgw.send_lock.timeouts`. Note this is a different knob pair from §2.4.1's, which refuses *new* connections; the two never refer to each other, and neither one's breach affects the other's flow. |
 | `sendLockTimeoutPreemptHoldDown` | Once `sendLockTimeoutsPreemptThreshold` trips, how long the gateway keeps shedding pushes to that connection before it looks at the timeout count again. Also the basis for the `Retry-After` it sends while shedding. |
 
 **Metrics.**
@@ -422,7 +420,7 @@ It is the door, so it is the only place new arrivals can be refused.
 |---|---|
 | `maxInFlightConnects` | Admission bound on concurrent connection establishments. Compared against `wsgw.connect.inflight` (§2.4.2). |
 | `defaultAdmissionHoldDown` | What the admission 503's `Retry-After` falls back to when `wsgw.connect.latency` (§2.4.2) holds no samples to estimate from. Not a hold-down the gateway enforces — see the `Retry-After` discussion below. |
-| `connectFailureCountWindow` / `connectFailurePreemptThreshold` | Establishment failures within a rolling window of `connectFailureCountWindow` above which the gateway sheds *new* connections with 503, once the count exceeds `connectFailurePreemptThreshold`. Two metrics count toward it: `wsgw.connect.timeouts` (§2.4.2) and `wsgw.registration.timeouts` (§2.2). Note this is a different knob pair from §2.3.2's `sendLockTimeoutCountWindow` / `sendLockTimeoutsPreemptThreshold`, which sheds pushes on connections that already exist; the two never refer to each other, and neither one's breach affects the other's flow. |
+| `connectFailureCountWindow` / `connectFailurePreemptThreshold` | Establishment failures are counted in consecutive windows of `connectFailureCountWindow`; once the count within a window exceeds `connectFailurePreemptThreshold`, the gateway sheds *new* connections with 503. The windows are fixed, not sliding: the count restarts from zero when a window ends, so a burst that straddles two windows is counted as two smaller ones. Two metrics count toward it: `wsgw.connect.timeouts` (§2.4.2) and `wsgw.registration.timeouts` (§2.2). Note this is a different knob pair from §2.3.2's `sendLockTimeoutCountWindow` / `sendLockTimeoutsPreemptThreshold`, which sheds pushes on connections that already exist; the two never refer to each other, and neither one's breach affects the other's flow. |
 | `connectPreemptHoldDown` | Once `connectFailurePreemptThreshold` trips, how long the gateway keeps shedding before it looks at the failure rate again. Also the basis for the `Retry-After` it sends while shedding. |
 
 Shedding new connections is the remedy that matches this cause. Establishment is
@@ -457,12 +455,14 @@ admission 503 jitters too, by the same `[0.5, 1.0]` scaling and for the same
 reason.
 
 **What it jitters is an estimate, not a remainder.** With no hold-down to read a
-remainder off, the gateway sizes the wait from what it does know: the
-`0.9` quantile of `wsgw.connect.latency` (§2.4.2), the time it currently takes
-the app to acknowledge a connect. That is the timescale on which an in-flight
-slot frees, so it is the right order of magnitude — but it is a prediction about
-the near future, where `connectPreemptHoldDown`'s remainder is a fact about an
-interval already fixed. Two consequences worth stating plainly:
+remainder off, the gateway sizes the wait from what it does know: the `0.9`
+quantile of `wsgw.connect.latency` (§2.4.2), the time it currently takes the app
+to acknowledge a connect. That is the timescale on which an in-flight slot
+frees, so it is the right order of magnitude — but it is a prediction about the
+near future, where `connectPreemptHoldDown`'s remainder is a fact about an
+interval already fixed. (Not in effect today: a running gateway always uses
+`defaultAdmissionHoldDown` instead, see §5.3.) Two consequences worth stating
+plainly:
 
 - The estimate is only as good as its evidence. Before any connect has completed
   the timer is empty and there is no estimate at all, which is what
@@ -482,7 +482,8 @@ interval already fixed. Two consequences worth stating plainly:
 | `connectFailurePreemptThreshold` exceeded within `connectFailureCountWindow` | **503** + `Retry-After` = jittered time remaining on `connectPreemptHoldDown` |
 | `wsgw.connect.inflight` exceeds `maxInFlightConnects` | **503** + `Retry-After` = jittered `0.9` quantile of `wsgw.connect.latency`, or jittered `defaultAdmissionHoldDown` when that timer is empty |
 | App unreachable (not backpressure) | **502 Bad Gateway** |
-| App declined the connect (e.g. 401) | passed through unchanged |
+| App declined the connect with 401 | **401**, with the gateway's own `WWW-Authenticate` header |
+| App answered the connect with anything else but 204 | **502 Bad Gateway**; the app's own status and headers are not passed on |
 
 #### 2.4.2 Outbound hop `gw_to_app` — where the congestion is
 
@@ -494,7 +495,7 @@ interval already fixed. Two consequences worth stating plainly:
 
 | Knob | Controls |
 |---|---|
-| `connectWaitTimeout` | How long the gateway waits for the app's connect acknowledgement before failing with 504. |
+| `connectWaitTimeout` | How long the gateway waits for the app's connect acknowledgement before failing with 504. The wait includes establishing the HTTP connection to the app: one not established in time is a timeout like any other. |
 
 **Metrics.**
 
@@ -502,18 +503,22 @@ interval already fixed. Two consequences worth stating plainly:
 |---|---|
 | `wsgw.connect.inflight` | Connection establishments currently awaiting the app. Measured here; consumed by `maxInFlightConnects` at the door. |
 | `wsgw.connect.latency` | How long the app takes to acknowledge. Its `0.9` quantile sizes the admission 503's `Retry-After` (§2.4.1). |
-| `wsgw.connect.timeouts` | Connects that exceeded the wait timeout. |
+| `wsgw.connect.timeouts` (tag `phase`) | Connects that exceeded the wait timeout, by the phase they were in when it ran out: `connect` — the HTTP connection to the app was not yet established, so the app was not reached at all; `response` — the app was reached and did not acknowledge in time. A rising `connect` count points at reachability (network, a down or blackholed app), a rising `response` count at a slow app. |
 
-All three meters carry `flow=connect`, `site=gw_to_app`.
+All three meters carry `flow=connect`, `site=gw_to_app`; `wsgw.connect.timeouts`
+also carries `phase`.
 
 **`wsgw.connect.latency` times the wait, not the success.** A connect that ends
 at `connectWaitTimeout` is recorded alongside one the app answered — same
 convention as `wsgw.send_lock.wait` (§2.3.2), and for a sharper reason here:
 the timeouts *are* the slow tail. Excluding them would leave the quantile
 describing only the connects that were fast enough to survive, at precisely the
-moment the gateway consults it to answer a caller it is refusing. A connect that
-never reached the app at all (502) is not recorded — that is a reachability
-failure, not a latency sample.
+moment the gateway consults it to answer a caller it is refusing. That holds for
+a connect that ran out the wait while still establishing the HTTP connection to
+the app: it burned the whole wait, so it is recorded like any other timeout, and it
+counts toward the preempt threshold. A connect that failed at once — refused,
+reset, unresolvable (502) — burned nothing and is not recorded: that is a
+reachability failure, not a latency sample.
 
 `wsgw.connect.timeouts` and `wsgw.registration.timeouts` (§2.2) both
 feed `connectFailurePreemptThreshold`, and both are counts of
@@ -538,7 +543,7 @@ flowchart TD
     subgraph inbound["inbound hop — client_to_gw"]
         Sig504(["504"])
         Sig502(["502 Bad Gateway"])
-        SigPass(["passed through unchanged"])
+        Sig401(["401"])
         KnobMaxInFlight{{"maxInFlightConnects"}}
         KnobPreempt{{"connectFailureCountWindow /\nconnectFailurePreemptThreshold"}}
         KnobHoldDown{{"connectPreemptHoldDown"}}
@@ -559,7 +564,8 @@ flowchart TD
         C0 -->|"timed whether the app answers\nor the wait expires"| MetricLatency["wsgw.connect.latency\n(metric)"]
         C0 -->|"still waiting when\nit expires"| KnobTimeout{{"connectWaitTimeout"}}
         KnobTimeout --> MetricTimeoutCount["wsgw.connect.timeouts\n(metric)"]
-        C0 -->|"app responds in time,\ndeclines (e.g. 401)"| AppDeclined["app declines"]
+        C0 -->|"app responds in time\nwith 401"| AppDeclined["app declines"]
+        C0 -->|"app responds in time with\nneither 204 nor 401"| AppUnexpected["unexpected answer\n(not interpreted)"]
         AppUnreachable["app unreachable\n(not backpressure)"]
     end
 
@@ -568,7 +574,8 @@ flowchart TD
     MetricTimeoutCount -->|"input to"| KnobPreempt
     ExtTerm[["§2.2: wsgw.registration.timeouts"]] -.->|"input to"| KnobPreempt
     KnobTimeout --> Sig504
-    AppDeclined --> SigPass
+    AppDeclined --> Sig401
+    AppUnexpected --> Sig502
     AppUnreachable --> Sig502
 ```
 
@@ -646,28 +653,43 @@ per-connection drain.
 
 | Knob | Controls |
 |---|---|
-| relay response timeout | How long the gateway waits for the app to accept a relayed message. On expiry the message is re-sent, up to `max relay retries` and while the relay retry budget allows; otherwise the message is dropped. |
-| max relay retries | How many times a message whose timeout expired is re-sent before the gateway drops it. Zero means the first timeout expiry drops the message. The relay retry budget can still refuse a retry this knob allows. |
-| relay retry interval | How long the gateway waits between retries, in milliseconds. Spacing only — it has no bearing on whether a retry is attempted. |
-| relay retry budget | The share of recent relays that may be retries, e.g. 10–20%, counted per gateway instance. When it is spent, a message whose timeout expired is dropped without a retry, even if `max relay retries` would allow one. |
-| relay retry budget window | How far back the relay retry budget counts. Long enough that one short burst of late responses does not spend the budget for the whole window. |
+| `relayResponseTimeout` | How long the gateway waits for the app to accept a relayed message. On expiry the message is re-sent, up to `maxRelayRetries` times and while `relayRetryBudget` allows; otherwise the message is dropped. |
+| `maxRelayRetries` | How many times a message whose timeout expired is re-sent before the gateway drops it. Zero means the first timeout expiry drops the message. `relayRetryBudget` can still refuse a retry this knob allows. |
+| `relayRetryInterval` | How long the gateway waits before each retry. Spacing only — it has no bearing on whether a retry is attempted. |
+| `relayRetryBudget` | The share of recent relay attempts, first sends and retries alike, that may be retries, e.g. 10–20%, counted per gateway instance. At `0.1`, retries settle at about 1/9 of first sends, which is 10% of all attempts. `wsgw.relay.retries` over `wsgw.relay.attempts` is the quantity this limits. When it is spent, a message whose timeout expired is dropped without a retry, even if `maxRelayRetries` would allow one. A window in which no retry has been made has spent nothing, so the first retry in each window is always allowed. |
+| `relayRetryBudgetWindow` | The length of the window over which `relayRetryBudget` is counted. Windows are fixed, not sliding: retries and attempts restart from zero when a window ends, so the share is judged afresh at each restart. Long enough that one short burst of late responses does not spend the budget for the whole window. |
 
 **Metrics.**
 
 | Metric | Meaning |
 |---|---|
-| `wsgw.relay.latency` | How long the app takes to accept a relayed message. |
+| `wsgw.relay.latency` (tag `phase`) | How long the app takes to accept one relay attempt. A retried message contributes one sample per attempt. `phase` is the phase the attempt ended in: `response` — the HTTP connection was up, and the app accepted the message or the response timeout ran out; `connect` — the HTTP connection to the app was not established in time. |
+| `wsgw.relay.attempts` | Relay attempts made, first sends and retries alike, counted when the attempt starts — so an attempt that never reaches the app counts too. The denominator for the two counters below: `wsgw.relay.retries` over `wsgw.relay.attempts` is the share `relayRetryBudget` limits. |
 | `wsgw.relay.retries` | Messages re-sent after a timeout expiry. A rising count means the drain is stalling before the buffer shows it. |
 | `wsgw.relay.retry.exhaustions` | Messages dropped because their retries ran out. Every increment is a message the gateway gave up on — possibly processed by the app, possibly lost — so this is a distress signal. |
-| `wsgw.relay.retry.budget.drops` | Messages dropped without a retry because the relay retry budget was spent. A rising count means most relays are timing out: the app as a whole is slow, not one instance of it. |
+| `wsgw.relay.retry.budget.drops` | Messages dropped without a retry because `relayRetryBudget` was spent. A rising count means most relays are timing out: the app as a whole is slow, not one instance of it. |
+| `wsgw.relay.failures` (tag `reason`) | Relay attempts that did not end in a delivery although the app was not merely slow: `4xx` and `5xx` — the app answered with that status class; `other` — any other non-2xx answer; `unreachable` — no answer at all (refused, reset, unresolvable). Counted per attempt, once, and not retried. Timeout expiries are not failures here: they have the retry counters above. |
 
-All four meters carry `flow=relay`, `site=gw_to_app`.
+All six meters carry `flow=relay`, `site=gw_to_app`; `wsgw.relay.latency` also
+carries `phase`, and `wsgw.relay.failures` carries `reason`. They also cover the
+disconnect notifications the gateway sends to the app, which are relayed the same
+way.
 
 **`wsgw.relay.latency` times the wait, not the success.** Same convention as
-`wsgw.connect.latency` (§2.4.2): a relay that ends at the relay response timeout
-is recorded alongside one the app accepted, because the timeouts are the slow
-tail. A relay that never reached the app (connection refused and the like) is not
-recorded — that is a reachability problem, not a latency.
+`wsgw.connect.latency` (§2.4.2): a relay attempt that ends at
+`relayResponseTimeout` is recorded alongside one the app accepted, because the
+timeouts are the slow tail — including one that ended while the HTTP connection to
+the app was still being established (`phase=connect`), which is retried like any
+other expiry. A relay that failed at once (connection refused, reset and the like)
+is not recorded — that is a reachability problem, not a latency. Such a relay is
+not retried: the message is dropped, and none of the retry counters moves.
+
+**What the gateway makes of the app's answer.** Any 2xx answer is a delivery;
+200 is the documented one, and another 2xx is delivered with a warning in the
+log. A non-2xx answer is a failed delivery: logged as an error, counted in
+`wsgw.relay.failures`, not timed in `wsgw.relay.latency`, and not retried. The
+gateway does not yet distinguish among non-2xx answers — a 429, 503 or 504 from
+the app is treated like any other refusal, and `Retry-After` is not read.
 
 **Retry is re-delivery.** A timeout expiry does not mean the app failed to
 process the message — the response may merely be late. Retrying can therefore
@@ -678,16 +700,17 @@ detail.
 
 **Retries are capped across messages, too.** A late response usually means the
 app is still working on the message, and a retry does not stop that work, so
-every retry adds load — most of all when the app is already saturated. The relay
-retry budget (the term Envoy and Finagle use; unlike the time budgets elsewhere
-in this document, it limits a share of traffic) tells the two cases apart without
-the gateway knowing which instance answered. If one instance out of k is slow,
-about 1/k of relays time out and their retries fit in the budget. If the app as
-a whole is slow, most relays time out, the budget is spent at once, and those
-messages are dropped instead of piling duplicate work onto the app.
+every retry adds load — most of all when the app is already saturated.
+`relayRetryBudget` (a retry budget is the term Envoy and Finagle use; unlike the
+time budgets elsewhere in this document, it limits a share of traffic) tells the
+two cases apart without the gateway knowing which instance answered. If one
+instance out of k is slow, about 1/k of relays time out and their retries fit in
+the budget. If the app as a whole is slow, most relays time out, the budget is
+spent at once, and those messages are dropped instead of piling duplicate work
+onto the app.
 
 **Each relay carries its timeout.** With each relay attempt the gateway sends
-the relay response timeout for that attempt, in milliseconds, as a request
+`relayResponseTimeout` for that attempt, in milliseconds, as a request
 header (name not yet decided). An app may note arrival time plus that value as a
 local deadline and, when it takes the message off its own queue, drop it
 unprocessed if the deadline has passed: by then the gateway has already retried
@@ -698,14 +721,14 @@ message slightly too long. It reduces duplicate work without preventing
 duplicates: a message taken off the app's queue just before its deadline is
 still processed, and so is its retry.
 
-**The two relay time budgets interact — across the two hops.** Retries occupy the
-connection's single drain path, so the worst-case head-of-line stall is
-`(max relay retries + 1) × relay response timeout + max relay retries × relay
-retry interval`. A stalled drain is exactly what fills the buffer on the inbound
-hop, so if `relayEnqueueTimeout` is shorter than that stall, one slow message
-on a busy connection also makes frames drop on the inbound hop, and the operator
-sees both hops' drop counts move from one cause. The two budgets have to be tuned
-against each other even though they sit on different hops.
+**The two relay time budgets interact — across the two hops.** Retries occupy
+the connection's single drain path, so the worst-case head-of-line stall is
+`(maxRelayRetries + 1) × relayResponseTimeout + maxRelayRetries ×
+relayRetryInterval`. A stalled drain is exactly what fills the buffer on the
+inbound hop, so if `relayEnqueueTimeout` is shorter than that stall, one slow
+message on a busy connection also makes frames drop on the inbound hop, and the
+operator sees both hops' drop counts move from one cause. The two budgets have
+to be tuned against each other even though they sit on different hops.
 
 **Dependencies.**
 
@@ -726,15 +749,16 @@ flowchart TD
     subgraph outbound["outbound hop — gw_to_app"]
         E0["Buffered frame relayed to app"]
         ActDropMessage(["drop the message"])
-        E0 --> MetricLatency["relay-to-app latency\n(metric — leading indicator only)"]
-        E0 -->|"app hasn't accepted when\nit expires"| KnobTimeout{{"relay response timeout"}}
-        KnobTimeout --> KnobRetries{{"max relay retries /\nrelay retry interval"}}
-        KnobRetries -->|"retries remain"| KnobBudget{{"relay retry budget /\nrelay retry budget window"}}
+        E0 --> MetricLatency["wsgw.relay.latency\n(metric — leading indicator only)"]
+        E0 --> MetricAttempts["wsgw.relay.attempts\n(metric)"]
+        E0 -->|"app hasn't accepted when\nit expires"| KnobTimeout{{"relayResponseTimeout"}}
+        KnobTimeout --> KnobRetries{{"maxRelayRetries /\nrelayRetryInterval"}}
+        KnobRetries -->|"retries remain"| KnobBudget{{"relayRetryBudget /\nrelayRetryBudgetWindow"}}
         KnobBudget -->|"budget left,\nspaced by the interval"| E0
         KnobRetries -->|"retries exhausted"| ActDropMessage
         KnobBudget -->|"budget spent"| ActDropMessage
-        KnobRetries --> MetricRetries["relay retry count /\nretry-exhaustion count (metric)"]
-        KnobBudget --> MetricBudgetDrops["retry-budget drop count\n(metric)"]
+        KnobRetries --> MetricRetries["wsgw.relay.retries /\nwsgw.relay.retry.exhaustions\n(metrics)"]
+        KnobBudget --> MetricBudgetDrops["wsgw.relay.retry.budget.drops\n(metric)"]
     end
 
     E1 -->|"drained by"| E0
@@ -780,7 +804,7 @@ visible.
 | **CONNECT** client→app | `client_to_gw` | Too many arrivals, or too many recent failures | Yes — `GET /connect` | `maxInFlightConnects`; `defaultAdmissionHoldDown`; `connectFailureCountWindow` / `connectFailurePreemptThreshold`; `connectPreemptHoldDown` | — (consumes the three below) | 503+`Retry-After` (admission: jittered connect-latency estimate; threshold: jittered rest of the hold-down) |
 | **CONNECT** client→app | `gw_to_app` | App slow to ack | No | `connectWaitTimeout` | `wsgw.connect.inflight`; `wsgw.connect.latency`; `wsgw.connect.timeouts` | — (surfaces on `client_to_gw` as 504) |
 | **RELAY** client→app | `client_to_gw` | Client outpaces app drain; buffer fills | **No** — WebSocket frame | `appwardDispatcherQueueSize`; `relayEnqueueTimeout` | `wsgw.relay.buffer.connections`; `wsgw.relay.enqueue.wait`; `wsgw.relay.enqueue.drops` | none over HTTP → stop reading socket → drop frame |
-| **RELAY** client→app | `gw_to_app` | App slow to accept a relayed message | No | response timeout; max retries; retry interval; retry budget / window | relay latency; retry, retry-exhaustion & retry-budget drop counts | none over HTTP → retry → drop message |
+| **RELAY** client→app | `gw_to_app` | App slow to accept a relayed message | No | `relayResponseTimeout`; `maxRelayRetries`; `relayRetryInterval`; `relayRetryBudget` / `relayRetryBudgetWindow` | `wsgw.relay.latency`; `wsgw.relay.attempts`; `wsgw.relay.retries`; `wsgw.relay.retry.exhaustions`; `wsgw.relay.retry.budget.drops`; `wsgw.relay.failures` | none over HTTP → retry → drop message |
 
 ---
 
@@ -794,21 +818,17 @@ mechanics behind it. Status tags: `[implemented]`, `[partial]`, `[planned]`.
 Handled by `WsConnection.waitForSessionRegistrationToComplete`, reached through
 `WsConnections.push`.
 
-- **`registrationWaitTimeout`** — `[partial]`. The *patient* wait absorbing the
+- **`registrationWaitTimeout`** — `[implemented]`. The *patient* wait absorbing the
   push-before-register race (Tomcat runs `onOpen` after the 101 is flushed). Fed
-  from `Configuration.getRegistrationWaitTimeout()`, which today returns a
-  hardcoded 10s and is backed by no settable field. It is wired separately from
-  `sendLockTimeout` (a distinct getter, a distinct `Timeouts` component), so the
-  two are structurally independent — and `sendLockTimeout` has since acquired a
-  settable field while this one has not, so they no longer even share a value by
-  accident.
-- **Race count** — `[partial]`. A Micrometer `Counter`,
+  from `Configuration.getRegistrationWaitTimeout()`: a settable field, default 10s,
+  read from `WSGW_REGISTRATION_WAIT_TIMEOUT`. `sendLockTimeout` has the same default,
+  but the two are independent: each has its own field and its own `Timeouts`
+  component.
+- **Race count** — `[implemented]`. A Micrometer `Counter`,
   `wsgw.registration.waits` tagged `flow=connect`, `site=registration`,
   registered eagerly in the `WsConnections` constructor (so the series reads 0
   rather than missing before the first race) and incremented once per raced
-  connection. `Wsgw` holds a `SimpleMeterRegistry`, which records the value in
-  memory but exports it nowhere — no scrape endpoint yet, so the counter is
-  observable only in-process (which is what the unit tests read).
+  connection. Exported like every other meter (§5.5).
 - **Termination workflow on registration timeout** — `[partial]`. Today, on timeout,
     1. the connection is flagged for termination (`registrationTooLate`) and the
        app's push request is rejected with HTTP 410 *Gone*.
@@ -843,13 +863,12 @@ Handled by `WsConnections.push`, invoked from the `MessageRequest` filter.
   reaches `WsConnection` as the `Timeouts.sendLockWaitTimeout()` component; the
   record component kept the older name, so the two spellings refer to one
   value.
-- **`wsgw.send_lock.wait`** — `[partial]`. A Micrometer `Timer`,
+- **`wsgw.send_lock.wait`** — `[implemented]`. A Micrometer `Timer`,
   tagged `flow=push`, `site=gw_to_client`, wraps the
   `sendLock.tryLock` call in `WsConnection.sendMessage` and records the wait
-  whether it succeeds or times out. Same `SimpleMeterRegistry` caveat as
-  above — recorded, not exported.
-- **`wsgw.send_lock.timeouts`** — `[partial]`. A Micrometer `Counter`, same tags,
-  incremented on the `tryLock` failure. Same registry caveat. The same failure
+  whether it succeeds or times out.
+- **`wsgw.send_lock.timeouts`** — `[implemented]`. A Micrometer `Counter`, same tags,
+  incremented on the `tryLock` failure. The same failure
   also feeds the per-connection send-lock breaker below.
 - **`sendLockTimeoutCountWindow` / `sendLockTimeoutsPreemptThreshold` /
   `sendLockTimeoutPreemptHoldDown` and the 503** — `[implemented]`. Each
@@ -880,10 +899,16 @@ Handled by the `ConnectionRequest` filter (`registerWithApp`).
   `connectWaitTimeout` (from `Configuration.getConnectWaitTimeout()`, default 10s)
   as the request timeout on the `Request.send` call to the app. When the app does
   not respond in time, `HttpTimeoutException` is caught and mapped to **504**
-  (`"request timed out"`). Failure to reach the app still maps to **502**; a
-  non-204 app answer (e.g. 401) is passed through.
-- **`maxInFlightConnects` + 503 + `Retry-After`** — `[implemented]`. `ConnectionRequest`
-  reads `maxInflightConnections` (from `Configuration.getMaxInFlightConnects()`,
+  (`"request timed out"`). That includes `HttpConnectTimeoutException`, a
+  subclass the JDK throws when the request timeout runs out while the HTTP
+  connection to the app is still being established. Any other failure to reach the
+  app maps to **502**.
+  A 401 from the app is answered with 401 and a `WWW-Authenticate` header set by the
+  gateway; every other answer but 204 becomes a **502**, including a 429 or 503, whose
+  `Retry-After` is lost.
+- **`maxInFlightConnects` + 503 + `Retry-After`** — `[partial]`: the latency-based
+  `Retry-After` works only in the tests (see `wsgw.connect.latency` below).
+  `ConnectionRequest` reads `maxInflightConnections` (from `Configuration.getMaxInFlightConnects()`,
   default 10 000) and answers **503** (`"Too many connect requests in-flight"` —
   distinct from the breaker's `"Too many connect requests"`, so the two 503s are
   tellable apart in a log) when the in-flight count exceeds it.
@@ -913,13 +938,13 @@ Handled by the `ConnectionRequest` filter (`registerWithApp`).
   two sites accordingly keep their own min-fraction constants; §2.4.1 describes
   them as sharing a `[0.5, 1.0]` scaling because they currently do, not because
   anything binds them together.
-- **`wsgw.connect.inflight`** — `[partial]`. A Micrometer `Gauge` backed by an
+- **`wsgw.connect.inflight`** — `[implemented]`. A Micrometer `Gauge` backed by an
   `AtomicInteger` in `ConnectionRequest`, tagged `flow=connect`, `site=gw_to_app`;
-  incremented on entry, decremented in `finally`. Same `SimpleMeterRegistry`
-  caveat as PUSH metrics — recorded, not exported.
-- **`wsgw.connect.timeouts`** — `[partial]`. A Micrometer `Counter` in
-  `ConnectionRequest`, same tags, incremented when `HttpTimeoutException` is
-  caught. Same `SimpleMeterRegistry` caveat.
+  incremented on entry, decremented in `finally`.
+- **`wsgw.connect.timeouts`** — `[implemented]`. Micrometer `Counter`s in
+  `ConnectionRequest`, same tags plus `phase`, one per `TimeoutPhase`, incremented
+  when `HttpTimeoutException` is caught; the phase is read off the exception
+  type (`TimeoutPhase.of`).
 - **`connectFailureCountWindow` / `connectFailurePreemptThreshold`, `connectPreemptHoldDown`, jittered `Retry-After`** — `[implemented]`.
   `CircuitBreaker` holds the windowed failure count (`connectFailureCountWindow`,
   `connectFailurePreemptThreshold`) as decision state separate from the export
@@ -941,17 +966,19 @@ Handled by the `ConnectionRequest` filter (`registerWithApp`).
   so the 0.9 value can be read back in-process for the admission `Retry-After`
   above. Recorded around the `registerWithApp` call on both the success path and
   the `HttpTimeoutException` path, so the slow tail is in the distribution rather
-  than excluded from it; the 502 "app unreachable" path records nothing. Same
-  `SimpleMeterRegistry` caveat as the meters above — recorded, not exported.
+  than excluded from it; the 502 "app unreachable" path records nothing.
 
-  Two properties an operator should know before reading it. The value is
-  bucketed: Micrometer's default `percentilePrecision` gives roughly a percent of
-  relative error, which is why `ConnectIT` asserts the derived `Retry-After` with
-  a tolerance rather than exactly. And the published `quantile` series is computed
-  inside the process, so it cannot be aggregated across gateway instances the way
-  the counters can — moot while wsgw runs one instance per application (see the
-  project README's non-goals), and the reason this is the only Timer here
-  configured with percentiles at all.
+  The timer is exported, but its percentile is not available in a running
+  gateway. `OpenTelemetryMeterRegistry`, as `Main` builds it, drops the
+  `publishPercentiles` setting: no `quantile` series is exported, and
+  `takeSnapshot().percentileValues()` comes back empty. `connectLatencyTailSeconds()`
+  therefore always returns 0, and the admission `Retry-After` is always sized
+  from `defaultAdmissionHoldDown`
+  ([issue](issues/admission-retry-after-ignores-latency.md)). `ConnectIT` does not
+  show this, because the tests pass `Wsgw` a `SimpleMeterRegistry`, which does track the percentile.
+  There the value is bucketed: Micrometer's default `percentilePrecision` gives
+  roughly a percent of relative error, which is why `ConnectIT` asserts the
+  derived `Retry-After` with a tolerance rather than exactly.
 
 ### 5.4 RELAY
 
@@ -959,7 +986,7 @@ Handled per connection by `Relay` / `Dispatcher` (a single virtual thread
 draining a bounded `LinkedBlockingQueue`), created via `Relays`.
 
 - **Bounded buffer** — `[implemented]`. `appwardDispatcherQueueSize`
-  (`APPWARD_DISPATCHER_QUEUE_SIZE`, default 1024) bounds the queue.
+  (`WSGW_APPWARD_DISPATCHER_QUEUE_SIZE`, default 20) bounds the queue.
 - **Connections by relay buffer fill** — `[implemented]`. `Relays.createMeters`
   registers four `wsgw.relay.buffer.connections` gauges (`flow=relay`,
   `site=client_to_gw`, `fill=empty|low|high|full`), each counting relays whose
@@ -974,13 +1001,14 @@ draining a bounded `LinkedBlockingQueue`), created via `Relays`.
   which is §2.5.1's stop-reading step. It reports the result as an
   `EnqueueStatus`: `ENQUEUED`, `ENQUEUED_AFTER_WAIT` or `DROPPED`. The timeout
   comes from `Configuration.getRelayEnqueueTimeout()`, a settable field, default
-  30s.
-- **`wsgw.relay.enqueue.wait` / `wsgw.relay.enqueue.drops`** — `[partial]`.
+  40s: one slow message's worst-case stall at the default retry knobs is
+  3 × 10s + 2 × 0.5s = 31s (§2.5.2), so 40s keeps it from also causing drops on
+  this hop.
+- **`wsgw.relay.enqueue.wait` / `wsgw.relay.enqueue.drops`** — `[implemented]`.
   `Relays.createMeters` registers a `Timer` and a `Counter` (`flow=relay`,
   `site=client_to_gw`); `Relay.dispatcherAccept` records the wait on
   `ENQUEUED_AFTER_WAIT` and `DROPPED`, and increments the counter on `DROPPED`.
-  A frame that finds space at once records no wait. Both are recorded into the
-  `SimpleMeterRegistry` with no exporter, so they are not scrapeable.
+  A frame that finds space at once records no wait.
 - **`POISON` exempt from the enqueue timeout** — `[implemented]`.
   `Relay.sendDisconnect` no longer goes through `Dispatcher.accept`. It starts a
   virtual thread that enqueues the disconnect notification and then
@@ -991,32 +1019,86 @@ draining a bounded `LinkedBlockingQueue`), created via `Relays`.
   removes it. Running on its own thread keeps the WebSocket-receiving thread
   from blocking on close. No test pins this down directly; `ShutdownIT` sizes
   its queue to leave room for both entries.
-- Relay response timeout — `[partial]`. `Configuration.getRelayResponseTimeout()`
+- **`relayResponseTimeout`** — `[implemented]`. `Configuration.getRelayResponseTimeout()`
   (default 10s) flows through `Relays` and `Relay` into `Request.send`, which sets
   it as the per-request `HttpRequest` timeout, so a relay the app never answers is
-  now bounded. Expiry surfaces as an `HttpTimeoutException` that `Relay.relayToApp`
-  logs and rethrows like any other `IOException`: it is not yet told apart as an
-  expiry event, so there is no retry path hanging off it.
-- `wsgw.relay.latency` — `[partial]`. `Relays.createMeters` registers a `Timer`
-  (`flow=relay`, `site=gw_to_app`); `Relay.relayToApp` records the time `Request.send`
-  took, on acceptance and on `HttpTimeoutException`. Covered by
-  `RelayIT.deliveredRelaysAreTimed`; not scrapeable (§5.5).
-- `wsgw.relay.retries` / `wsgw.relay.retry.exhaustions` /
-  `wsgw.relay.retry.budget.drops` — `[planned]`. The `Counter`s are registered
-  (same tags) so the meters exist from startup, but nothing increments them until
-  the retry loop lands.
-- The retry-then-drop escalation behind the timeout, the relay retry budget and the
-  timeout header — `[planned]`. The retry knobs exist in
-  `Configuration` but nothing reads them yet.
+  bounded. `Relay.relayToApp` treats the resulting `HttpTimeoutException` as an
+  expiry event: it records the latency sample and goes to the retry decision.
+- **Retry-then-drop escalation** — `[implemented]`. `Relay.relayToApp` loops over
+  attempts; after an expiry, `Relay.Retries.tryReserveRetry` decides, in this
+  order: `maxRelayRetries` reached → increment `wsgw.relay.retry.exhaustions` and
+  drop; `RetryBudget.tryReserveRetry` refuses → it increments
+  `wsgw.relay.retry.budget.drops` and the message is dropped; otherwise sleep
+  `relayRetryInterval` and re-send. Defaults: 2 retries, 500ms apart. A dropped
+  message is logged at `warn`. The loop runs on the connection's dispatcher
+  thread, so it is the head-of-line stall §2.5.2 sizes `relayEnqueueTimeout`
+  against. Only an expiry (`HttpTimeoutException`, which includes the
+  connect-phase `HttpConnectTimeoutException`) is retried: any other `IOException`
+  and an interrupt end the relay at once, reported through the dispatcher's error
+  channel; the message is not retried and the retry counters do not move. Any
+  answer from the app ends the relay too, a refusal included (see
+  `wsgw.relay.failures` below). Disconnect notifications go through the same loop.
+- **Relay retry budget** — `[implemented]`. One `RetryBudget` per gateway
+  instance, created in `Relays` and shared by all connections; defaults 0.1 and
+  30s. It keeps its own counts, apart from the exported meters: attempts
+  (`recordAttempt` before every send, retries included) and retries within a
+  window of `relayRetryBudgetWindow`, and grants a retry while `retries + 1 <=
+  floor((attempts + 1) × relayRetryBudget)`. A window with no retry yet has spent
+  nothing, so its first retry is granted without the share check. The window is a
+  fixed one: the first `recordAttempt` or `tryReserveRetry` after it expires
+  zeroes both counts and starts a new window from that moment (§2.5.2). Work
+  arriving at a restart is counted in the new window like any other.
+- **`wsgw.relay.latency`** — `[implemented]`. `Relays.createRelayMeters` registers
+  a `Timer` per `TimeoutPhase` (`flow=relay`, `site=gw_to_app`, `phase`);
+  `Relay.relayToApp` records the time `Request.send` took, on acceptance
+  (`phase=response`) and on a timeout expiry (the phase read off the exception
+  type). Covered by `RelayIT.deliveredRelaysAreTimed` and
+  `ConnectPhaseTimeoutTest`.
+- **`wsgw.relay.attempts` / `wsgw.relay.retries` / `wsgw.relay.retry.exhaustions` /
+  `wsgw.relay.retry.budget.drops`** — `[implemented]`. Registered in `Relays` with
+  `flow=relay`, `site=gw_to_app`. `attempts` is incremented in
+  `Relay.relayToApp` before each send; `retries` and `budget.drops` by the
+  `RetryBudget` through injected counters; `exhaustions` by `Relay.Retries`.
+  Covered by `RelayIT.retriesMaxNTimesAfterTimeout` and
+  `RelayIT.retriesWithinBudgetAfterTimeout`.
+- **`wsgw.relay.failures`** — `[implemented]`. Registered in `Relays` with
+  `flow=relay`, `site=gw_to_app`, one `Counter` per `FailureReason`
+  (`reason=4xx|5xx|other|unreachable`). `Relay.relayToApp` reads the status of the
+  app's answer: a non-2xx increments the counter for its class, logs an error and
+  ends the attempt without a latency sample; an `IOException` other than a timeout
+  (a relay that never got an answer) increments `unreachable`. A 2xx other than
+  200 logs a warning and is timed. The answer is observed, not acted on: `sent`
+  still becomes true on any answer, and nothing is retried on a refusal. Covered
+  by `RelayIT.Answers`, except for `reason=unreachable`.
+- **Relay timeout header** — `[planned]`. Nothing sets it; `Request.send` adds
+  only the client's relayed headers. Header name not decided.
 
-### 5.5 Metric tags
+### 5.5 Metric tags and export
 
 `flow` and `site` are applied at meter registration in
 `WsConnections.Meters.create` and `ConnectionRequest.Meters.create`. They
 replace an earlier single `leg` tag, which named a flow but was applied as if it
 named a hop — which is how the registration meters came to be tagged `push`
-despite counting establishment failures (§2.2). No exporter is wired yet, so the
-tags are currently visible only to the in-process tests that read them back.
+despite counting establishment failures (§2.2).
+
+`phase` (`connect` | `response`) is a third tag, carried by `wsgw.connect.timeouts`
+and `wsgw.relay.latency`. It is the phase of the exchange with the app that a
+timeout ended in (`TimeoutPhase`). The JDK reports the phase the exchange was in
+when a timer fired, not which of the client's two timers fired, so it is the same
+whether `connectTimeout` or the request timeout expired. A reader of one of these
+meters that wants the total sums over `phase`.
+
+`reason` (`4xx` | `5xx` | `other` | `unreachable`) is a further tag, carried by
+`wsgw.relay.failures` only (`FailureReason`). A status class rather than a code,
+so the tag stays bounded.
+
+`Main` passes `Wsgw` an `OpenTelemetryMeterRegistry`, so every meter is exported
+together with its tags. Export is a push over OTLP, every 5 seconds by default;
+the gateway has no scrape endpoint of its own. It is configured with the standard
+`OTEL_*` environment variables (`Otel`, `OtelConfigCheck`): the gateway refuses to
+start without an OTLP endpoint and a service name, unless the SDK or the OTLP
+metrics exporter is turned off. That registry is write-only, so tests that read
+meters back pass `Wsgw` a `SimpleMeterRegistry` instead.
 
 ### 5.6 Traceability: contract element → code → status
 
@@ -1026,35 +1108,37 @@ touch.
 
 | Contract element | Code site | Status | Gap |
 |---|---|---|---|
-| §2.2 `registrationWaitTimeout` (gate budget) | `Timeouts.registrationWaitTimeout()`; value from `Configuration.getRegistrationWaitTimeout()` | `[partial]` | hardcoded 10s, no settable field; structurally independent of `sendLockTimeout` |
-| §2.2 `wsgw.registration.waits` | `WsConnections.push` (`registrationWaits` counter, `flow=connect`/`site=registration`) | `[partial]` | recorded into `SimpleMeterRegistry` with no exporter → not scrapeable |
-| §2.2 `wsgw.registration.timeouts` | `WsConnection.waitForSessionRegistrationToComplete` (tombstone via `registrationTooLate`, which runs `onRegistrationTimeout`) + `WsConnection.registerSession` (1013 close on late arrival) + `WsConnections.onRegistrationTimeout` (`registrationTimeouts` counter) | `[partial]` | recorded into `SimpleMeterRegistry` with no exporter → not scrapeable |
-| §2.1/§2.2 `wsgw.connections` (tag `state`) | `WsConnections.Meters.create` (one `Gauge` per `WsConnection.State`, over the `conns` map); the state itself in `WsConnection.state()`, read from `registeredSession` and `registrationTooLate` | `[partial]` | not scrapeable; derived rather than tallied, so the states cannot drift apart from the registry (§5.1) |
+| §2.2 `registrationWaitTimeout` (gate budget) | `Timeouts.registrationWaitTimeout()`; value from `Configuration.getRegistrationWaitTimeout()` | `[implemented]` | settable field, default 10s; independent of `sendLockTimeout` |
+| §2.2 `wsgw.registration.waits` | `WsConnections.push` (`registrationWaits` counter, `flow=connect`/`site=registration`) | `[implemented]` | |
+| §2.2 `wsgw.registration.timeouts` | `WsConnection.waitForSessionRegistrationToComplete` (tombstone via `registrationTooLate`, which runs `onRegistrationTimeout`) + `WsConnection.registerSession` (1013 close on late arrival) + `WsConnections.onRegistrationTimeout` (`registrationTimeouts` counter) | `[implemented]` | |
+| §2.1/§2.2 `wsgw.connections` (tag `state`) | `WsConnections.Meters.create` (one `Gauge` per `WsConnection.State`, over the `conns` map); the state itself in `WsConnection.state()`, read from `registeredSession` and `registrationTooLate` | `[implemented]` | derived rather than tallied, so the states cannot drift apart from the registry (§5.1) |
 | §2.1 `wsgw.push.duration` (tag `status`) / `wsgw.push.inflight` | `MessageRequest.doFilter` (`Timer` / `DistributionSummary`, both with histogram buckets), around `MessageRequest.handlePush` | `[implemented]` | covered by `PushMetersTest` |
 | §2.2 close code 1013 on termination | `WsConnection.registerSession` | `[implemented]` | |
 | §2.3.1 signal 410 (connection flagged) | `MessageRequest.doFilter` (`ConnectionGone` → 410) | `[implemented]` | |
 | §2.3.1 signal 429 (send-lock timeout) | `MessageRequest.doFilter` (`SendLockWaitTimedOut` → 429) | `[partial]` | no `Retry-After` |
 | §2.3.1 signal 503 (send-lock breaker shedding) | `MessageRequest.doFilter` (`RetryAfter` → 503 + `Retry-After`); thrown by `WsConnection.sendMessage` | `[implemented]` | |
 | §2.3.2 `sendLockTimeout` (send-desaturation budget) | `Timeouts.sendLockWaitTimeout()`; value from `Configuration.getSendLockTimeout()` | `[implemented]` | settable field, default 10s; the `Timeouts` component still spells it `sendLockWaitTimeout` |
-| §2.3.2 metric `wsgw.send_lock.wait` | `WsConnection.sendMessage` (`Timer`, `flow=push`/`site=gw_to_client`); registry from `Wsgw.meterRegistry` | `[partial]` | recorded into `SimpleMeterRegistry` with no exporter → not scrapeable |
-| §2.3.2 metric `wsgw.send_lock.timeouts` | `WsConnection.sendMessage` → `wsgw.send_lock.timeouts` (`Counter`, same tags) | `[partial]` | not scrapeable; the same `tryLock` failure also increments the per-connection breaker |
+| §2.3.2 metric `wsgw.send_lock.wait` | `WsConnection.sendMessage` (`Timer`, `flow=push`/`site=gw_to_client`); registry from `Wsgw.meterRegistry` | `[implemented]` | |
+| §2.3.2 metric `wsgw.send_lock.timeouts` | `WsConnection.sendMessage` → `wsgw.send_lock.timeouts` (`Counter`, same tags) | `[implemented]` | the same `tryLock` failure also increments the per-connection breaker |
 | §2.3.2 `sendLockTimeoutCountWindow` / `sendLockTimeoutsPreemptThreshold` / `sendLockTimeoutPreemptHoldDown` | per-connection `CircuitBreaker` from the `Supplier<CircuitBreaker>` built in `Wsgw.getWsConnections`, instantiated in `WsConnections.createWsConnection`; incremented and checked in `WsConnection` | `[implemented]` | breaker state is per connection and dies with it, so it is not exported anywhere (§5.2) |
 | §2.4.1 `maxInFlightConnects` + 503 signal | `ConnectionRequest.doFilter` (`inFlights > maxInflightConnections` → 503) | `[implemented]` | |
-| §2.4.1 `defaultAdmissionHoldDown` + jittered admission `Retry-After` | `ConnectionRequest.jitteredAdmissionHoldDown` / `connectLatencyTailSeconds`; value from `Configuration.getDefaultAdmissionHoldDown()` (10s) | `[implemented]` | random fraction in `[0.5, 1.0]` of the `ADMISSION_QUANTILE` connect latency, rounded once and floored at 1s; drawn from `ThreadLocalRandom` inline rather than an injected `DoubleSupplier`, since unlike `CircuitBreaker` this is a single call site with no unit-test level (§5.3). The estimate is service time, not queue wait — see §2.4.1 for what that does not cover |
+| §2.4.1 `defaultAdmissionHoldDown` + jittered admission `Retry-After` | `ConnectionRequest.jitteredAdmissionHoldDown` / `connectLatencyTailSeconds`; value from `Configuration.getDefaultAdmissionHoldDown()` (10s) | `[partial]` | in a running gateway the quantile always reads back empty, so `defaultAdmissionHoldDown` is always used ([issue](issues/admission-retry-after-ignores-latency.md), §5.3). As designed: random fraction in `[0.5, 1.0]` of the `ADMISSION_QUANTILE` connect latency, rounded once and floored at 1s; drawn from `ThreadLocalRandom` inline rather than an injected `DoubleSupplier`, since unlike `CircuitBreaker` this is a single call site with no unit-test level (§5.3). The estimate is service time, not queue wait — see §2.4.1 for what that does not cover |
 | §2.4.1 `connectFailureCountWindow` / `connectFailurePreemptThreshold` / `connectPreemptHoldDown` | `CircuitBreaker` (windowed count as decision state, separate from the export meters); constructed in `Wsgw` from `Configuration.getConnectFailureCountWindow()` / `getConnectFailurePreemptThreshold()` / `getConnectPreemptHoldDown()`; checked and incremented from `ConnectionRequest.doFilter` and `WsConnections.onRegistrationTimeout` | `[implemented]` | |
 | §2.4.1 `Retry-After` = jittered remainder | `CircuitBreaker.jitteredRemaining()`; read by `ConnectionRequest.doFilter` when answering 503 | `[implemented]` | random fraction in `[0.5, 1.0]` of `CircuitBreaker.remaining()`, via an injectable `DoubleSupplier` (mirrors the `Clock` injection already used for the window/hold-down math). Sizes the *breaker's* 503 only — the admission 503 has its own estimate, two rows above |
 | §2.4.2 `connectWaitTimeout` + 504 signal | `ConnectionRequest`: `connectWaitTimeout` from `Configuration.getConnectWaitTimeout()` (default 10s); passed as request timeout to `Request.send`; `HttpTimeoutException` → 504 | `[implemented]` | |
-| §2.4.2 metric `wsgw.connect.inflight` | `ConnectionRequest` → `Gauge` over `AtomicInteger` (`flow=connect`/`site=gw_to_app`) | `[partial]` | not scrapeable |
-| §2.4.2 metric `wsgw.connect.timeouts` | `ConnectionRequest` → `Counter` (same tags); incremented on `HttpTimeoutException` | `[partial]` | not scrapeable; also feeds `CircuitBreaker`, the preempt threshold's decision state |
-| §2.4.2 metric `wsgw.connect.latency` | `ConnectionRequest.doFilter` → `Timer` with `publishPercentiles(ADMISSION_QUANTILE)` (same tags); recorded around `registerWithApp` on both the success and the `HttpTimeoutException` path | `[partial]` | not scrapeable; also the input to the admission `Retry-After`, and its published `quantile` series is per-process, so it does not aggregate across gateway instances |
-| §2.5.1 `appwardDispatcherQueueSize` | `Configuration` (`APPWARD_DISPATCHER_QUEUE_SIZE`, 1024) → `Dispatcher` queue | `[implemented]` | |
-| §2.5.1 metric connections by relay buffer fill | `Relays.createMeters` → four `wsgw.relay.buffer.connections` `Gauge`s (`flow=relay`/`site=client_to_gw`/`fill=empty\|low\|high\|full`), each over `Relay::queueSize` | `[implemented]` | not scrapeable — no exporter wired yet (§5.5); covered by `RelayIT.assertBandsEventually` |
-| §2.5.1 relay enqueue timeout, stop-reading and drop | `Dispatcher.accept` (`queue.offer` with the timeout, result as `EnqueueStatus`); value from `Configuration.getRelayEnqueueTimeout()` | `[implemented]` | settable field, default 30s |
-| §2.5.1 metrics `wsgw.relay.enqueue.wait` / `wsgw.relay.enqueue.drops` | `Relays.createMeters` → `Timer` / `Counter` (`flow=relay`/`site=client_to_gw`); recorded in `Relay.dispatcherAccept` | `[partial]` | not scrapeable; covered by `RelayIT.dropsFramesOnRelayEnqueueTimeout` |
-| §2.5.2 relay response timeout | `Configuration.getRelayResponseTimeout()` → `Relays` → `Relay.relayToApp` → `Request.send` (`HttpRequest` timeout) | `[partial]` | bounds a relay the app never answers; expiry is an `HttpTimeoutException` logged and rethrown, not yet a retry/drop event |
-| §2.5.2 retry-then-drop escalation (max relay retries, retry interval) | `Dispatcher` drain loop | `[planned]` | blocked on the timeout row above — expiry is not yet handled as an event to retry from; also needs the duplicate tolerance stated in §2.5.2 agreed with the app side |
-| §2.5.2 metric `wsgw.relay.latency` | `Relays.createMeters` → `Timer` (`flow=relay`/`site=gw_to_app`); recorded in `Relay.relayToApp` | `[partial]` | not scrapeable; covered by `RelayIT.deliveredRelaysAreTimed` |
-| §2.5.2 metrics `wsgw.relay.retries` / `wsgw.relay.retry.exhaustions` / `wsgw.relay.retry.budget.drops` | `Relays.createMeters` → three `Counter`s (`flow=relay`/`site=gw_to_app`) | `[planned]` | registered but never incremented; retry-exhaustion is the flow's distress signal, and the retry loop is what drives all three |
-| §2.5.2 relay retry budget / relay retry budget window | — | `[planned]` | blocked on the retry row above; per gateway instance, no coordination between instances |
-| §2.5.2 relay timeout header | — | `[planned]` | blocked on the timeout row; header name not decided |
+| §2.4.2 metric `wsgw.connect.inflight` | `ConnectionRequest` → `Gauge` over `AtomicInteger` (`flow=connect`/`site=gw_to_app`) | `[implemented]` | |
+| §2.4.2 metric `wsgw.connect.timeouts` (tag `phase`) | `ConnectionRequest` → one `Counter` per `TimeoutPhase` (otherwise the same tags); incremented on `HttpTimeoutException` | `[implemented]` | also feeds `CircuitBreaker`, the preempt threshold's decision state; covered by `ConnectIT.timeoutsOnAppWith504` and `ConnectPhaseTimeoutTest` |
+| §2.4.2 metric `wsgw.connect.latency` | `ConnectionRequest.doFilter` → `Timer` with `publishPercentiles(ADMISSION_QUANTILE)` (same tags); recorded around `registerWithApp` on both the success and the `HttpTimeoutException` path | `[partial]` | exported, but without its percentile: `OpenTelemetryMeterRegistry` drops it, so the admission `Retry-After` cannot read it back and always falls back to `defaultAdmissionHoldDown` (§5.3) |
+| §2.5.1 `appwardDispatcherQueueSize` | `Configuration` (`WSGW_APPWARD_DISPATCHER_QUEUE_SIZE`, 20) → `Dispatcher` queue | `[implemented]` | |
+| §2.5.1 metric connections by relay buffer fill | `Relays.createMeters` → four `wsgw.relay.buffer.connections` `Gauge`s (`flow=relay`/`site=client_to_gw`/`fill=empty\|low\|high\|full`), each over `Relay::queueSize` | `[implemented]` | covered by `RelayIT.assertBandsEventually` |
+| §2.5.1 relay enqueue timeout, stop-reading and drop | `Dispatcher.accept` (`queue.offer` with the timeout, result as `EnqueueStatus`); value from `Configuration.getRelayEnqueueTimeout()` | `[implemented]` | settable field, default 40s (covers the 31s worst-case stall at default retry knobs, §2.5.2) |
+| §2.5.1 metrics `wsgw.relay.enqueue.wait` / `wsgw.relay.enqueue.drops` | `Relays.createMeters` → `Timer` / `Counter` (`flow=relay`/`site=client_to_gw`); recorded in `Relay.dispatcherAccept` | `[implemented]` | covered by `RelayIT.dropsFramesOnRelayEnqueueTimeout` |
+| §2.5.2 `relayResponseTimeout` | `Configuration.getRelayResponseTimeout()` → `Relays` → `Relay.relayToApp` → `Request.send` (`HttpRequest` timeout) | `[implemented]` | settable field, default 10s; expiry is an event the retry decision hangs off |
+| §2.5.2 `maxRelayRetries` / `relayRetryInterval`, retry-then-drop | `Relay.relayToApp` (loop) and `Relay.Retries.tryReserveRetry`; values from `Configuration.getMaxRelayRetries()` / `getRelayRetryInterval()` | `[implemented]` | settable fields, defaults 2 and 500ms; only a timeout expiry is retried, connect-phase expiries included; other `IOException`s (refused, reset) drop the message without retry; relies on the app tolerating duplicates (§2.5.2); covered by `RelayIT.retriesMaxNTimesAfterTimeout` and `ConnectPhaseTimeoutTest.relayRetriesConnectPhaseExpiry` |
+| §2.5.2 metric `wsgw.relay.latency` (tag `phase`) | `Relays.createRelayMeters` → one `Timer` per `TimeoutPhase` (`flow=relay`/`site=gw_to_app`); recorded in `Relay.relayToApp` | `[implemented]` | covered by `RelayIT.deliveredRelaysAreTimed` and `ConnectPhaseTimeoutTest` |
+| §2.5.2 metric `wsgw.relay.attempts` | `Relays.createRelayMeters` → `Counter` (`flow=relay`/`site=gw_to_app`); incremented in `Relay.relayToApp` before each send | `[implemented]` | covered by `RelayIT.retriesMaxNTimesAfterTimeout` |
+| §2.5.2 metric `wsgw.relay.failures` (tag `reason`) | `Relays.createRelayMeters` → `Counter` per `FailureReason` (`flow=relay`/`site=gw_to_app`/`reason=4xx\|5xx\|other\|unreachable`); incremented in `Relay.relayToApp` | `[implemented]` | covered by `RelayIT.Answers`, except for `reason=unreachable`. Observed only: a refusal is not retried, and its `Retry-After` is not read |
+| §2.5.2 metrics `wsgw.relay.retries` / `wsgw.relay.retry.exhaustions` / `wsgw.relay.retry.budget.drops` | `Relays.createRelayMeters` / `Relays.RetryBudgetDropCountIncrementor` → three `Counter`s (`flow=relay`/`site=gw_to_app`); incremented in `RetryBudget.tryReserveRetry` and `Relay.Retries.tryReserveRetry` | `[implemented]` | covered by `RelayIT.retriesMaxNTimesAfterTimeout` and `RelayIT.retriesWithinBudgetAfterTimeout` |
+| §2.5.2 `relayRetryBudget` / `relayRetryBudgetWindow` | `RetryBudget`, created in `Relays.createRetryBudget`; values from `Configuration.getRelayRetryBudget()` / `getRelayRetryBudgetWindow()` | `[implemented]` | settable fields, defaults 0.1 and 30s; per gateway instance, no coordination between instances. The budget is cold at every window restart, so only the first-retry allowance applies until attempts accumulate; covered by `RetryBudgetTest` and `RelayIT.retriesWithinBudgetAfterTimeout` |
+| §2.5.2 relay timeout header | — | `[planned]` | header name not decided; needs `Request.send` to take the per-attempt timeout |
 | §1 uniform `Retry-After` on 429/503 | — | `[planned]` | |

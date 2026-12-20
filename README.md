@@ -64,8 +64,13 @@ does no auth itself.
 | Method | Path | Purpose |
 |---|---|---|
 | `GET`  | `/ws/connect/{connectionId}` | Authenticate a new connection. Return `204` to accept, `401` to reject. |
-| `POST` | `/ws/message/{connectionId}` | Receive a frame the client sent. Return `200`. |
-| `POST` | `/ws/disconnected/{connectionId}` | Disconnect notification (best-effort). Return `200`. |
+| `POST` | `/ws/message/{connectionId}` | Receive a frame the client sent. Return `200`. The same frame can arrive more than once. |
+| `POST` | `/ws/disconnected/{connectionId}` | Disconnect notification (best-effort). Return `200`. The same notification can arrive more than once. |
+
+wsgw re-sends a frame or a disconnect notification when the backend's answer is late, even
+though the backend may already have processed it. Handling either of them twice must do no harm;
+wsgw attaches no message ID to recognize duplicates by. See
+[docs/backpressure.md](docs/backpressure.md) §2.5.2.
 
 ## Build & run
 
@@ -82,7 +87,7 @@ Configuration is via environment variables, read at startup:
 | Variable | Default | Description |
 |---|---|---|
 | `WSGW_APP_BASE_URL` | — | Base URL of the backend (e.g. `http://app:8080`). **Required.** |
-| `WSGW_APPWARD_DISPATCHER_QUEUE_SIZE` | `1024` | Per-connection buffer bound for frames relayed to the backend. |
+| `WSGW_APPWARD_DISPATCHER_QUEUE_SIZE` | `20` | Per-connection buffer bound for frames relayed to the backend. |
 
 ## Backpressure
 
