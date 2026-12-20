@@ -2,6 +2,10 @@
 
 Plan, 2026-12-19. Background: [E2E delivery P99 vs. the Go measurements](e2e-p99-vs-go-measurements.md).
 
+**Answer, 2026-12-20: no.** The app-wide cap, the small heap and the JVM's warm-up made the first runs slow. In the Go
+version, HTTP/1.1 is at least as fast as HTTP/2 once the connection pool fits the load (step 5). Java is still slower
+than Go, most likely because of garbage collection (step 6).
+
 ## What your 128-user run (`87e18088`) already shows
 - Pooling is not the problem: the app pod has opened 10 TCP connections in its whole life, for 12,439 pushes.
 - The gateway never had more than 4 pushes in progress at once, so HTTP/2 had nothing to multiplex.
@@ -74,6 +78,12 @@ overflows the accept queue, but not at 1 or 4. Something else limits throughput 
 What does limit it is a separate question, see [the logging draft](gateway-debug-logging-cost.md).
 
 ## Step 5: HTTP/1.1 against HTTP/2 in the Go version
+Done, 2026-12-20 ([Go](e2e-p99-vs-go-measurements.md#11-the-go-version-over-http2-and-http11-the-small-connection-pool-was-the-problem),
+[Java at 256 users](e2e-p99-vs-go-measurements.md#12-java-at-256-users-the-gap-to-go-widens-and-garbage-collection-is-a-likely-reason)).
+TIME_WAIT piled up in A (26,494 sockets at 256 users) but not in B (270): the pool was the cause, and HTTP/2 is not
+needed for it. B was also at least as fast as HTTP/2, so there is no reason to try h2c in Java. Four runs per round
+were enough for Go, apart from the HTTP/2 rounds, which had seven.
+
 HTTP/2 was introduced in the Go version because of the large number of sockets in TIME_WAIT, so their number is
 the main measurement here, next to speed. The Go repo already has a switch, `HTTP2`, off by default. It has to be
 the same for the gateway, the app and the client.
@@ -110,6 +120,14 @@ How to read it:
 - It piles up in both: the cause is elsewhere, and HTTP/2 does solve something a larger pool doesn't.
 - HTTP/2 clearly faster than B: worth trying h2c in Java too, on the app-to-gateway hop (undoing that part of
   `ef06c6e`).
+
+## Step 6: is it the garbage collector? (proposed)
+- GC pauses in the app and the gateway add up to 44% of the drain time at 128 users and 53% at 256.
+- Same setup as section 12 of the results, with another collector in `JAVA_TOOL_OPTIONS`: first `-XX:+UseG1GC`, then
+  `-XX:+UseZGC`, both with `-Xmx1g`. Nothing has to be rebuilt.
+- Seven runs at 128 users, then four at 256.
+- If GC is the reason, pauses drop and throughput moves towards Go's. If pauses drop but throughput doesn't rise, look
+  at [logging](gateway-debug-logging-cost.md) next.
 
 ## Keep constant, or test separately
 - DEBUG JSON logging ([its own draft](gateway-debug-logging-cost.md)), the 1 GB heap with SerialGC (126 MB up to step 3), and 1 app replica against Go's 3.

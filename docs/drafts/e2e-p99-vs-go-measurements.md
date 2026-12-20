@@ -408,6 +408,136 @@ Conclusions:
 - **16 per message is slower.** A burst of 2,048 new connections overflows even an accept queue of 1024.
 - **HTTP/1.1 hurts at 16, but it is not what made the original runs slow.** That was the cap for the whole app,
   the small heap and the JVM's warm-up.
-- **What limits throughput at 1 and 4 is still open.** The main suspect is logging, not tested yet: the gateway
+- **What limits throughput at 1 and 4 is still open.** One suspect is logging, not tested yet (the main one is now
+  garbage collection, see section 12): the gateway
   wrote about 50,000 DEBUG lines for the 11,839 pushes of the last run, all through one synchronous console
   appender. See [its own draft](gateway-debug-logging-cost.md).
+
+## 11. The Go version over HTTP/2 and HTTP/1.1: the small connection pool was the problem
+
+Six rounds on 2026-12-20, on the same laptop and under the same conditions as the Java runs: one app replica, one
+gateway, Valkey, 4 sends at a time per message, debug logging. Memory limits: 1 GiB for the gateway, 500 MB for
+the app. The Java version was scaled down to zero. No run had errors, retries or listen-queue overflows.
+
+- **HTTP/2**: `HTTP2=true` in all three parts.
+- **HTTP/1.1, pool of 16**: `HTTP2=false`, otherwise unchanged. The app keeps at most 16 idle connections to the
+  gateway (`MaxIdleConnsPerHost` in `messaging.go`).
+- **HTTP/1.1, pool of 1024**: the same, with `MaxIdleConnsPerHost` and `MaxIdleConns` at 1024 (local throwaway
+  branch `larger-pool`, `fa4b696`).
+
+Averages without each round's first run; the TIME_WAIT figures are the highest peak in those runs:
+
+| | HTTP/2 | HTTP/1.1, pool of 16 | HTTP/1.1, pool of 1024 |
+|---|---|---|---|
+| **128 users**: drain time (s) | 0.76 | 0.84 | 0.76 |
+| Pushes/s | 15,878 | 14,684 | 16,285 |
+| New connections per run | 1 | 5,932 | 514 |
+| TIME_WAIT, app | 0 | 6,050 | 176 |
+| TIME_WAIT, gateway | 0 | 264 | 729 |
+| **256 users**: drain time (s) | 2.74 | 4.24 | 2.51 |
+| Pushes/s | 18,028 | 11,502 | 19,448 |
+| New connections per run | 1 | 25,313 | 1,029 |
+| TIME_WAIT, app | 0 | 26,494 | 270 |
+| TIME_WAIT, gateway | 0 | 511 | 1,345 |
+
+Conclusions:
+
+- **The small pool caused the TIME_WAIT sockets, not HTTP/1.1.** Every connection beyond the 16 idle ones was closed
+  after use, about one for every two pushes. With a pool that fits the load, they are reused.
+- **At 256 users, the app nearly ran out of ports**: up to 26,494 sockets in TIME_WAIT, out of 28,232 outgoing ports
+  per pod. It also lost 36% of its speed. Both problems disappear with the larger pool.
+- **With the larger pool, HTTP/1.1 is at least as fast as HTTP/2.** The 8% lead at 256 users is small.
+- **The pool has to fit the load**: 4 connections per user, divided by the number of app replicas. HTTP/2 needs no
+  such setting.
+- **Go hardly needs warming up**: its first run is about 10% slower at most. Four runs per round are enough.
+
+<details><summary>All runs</summary>
+
+| Round | # | Run | Started | Pushes | Drain time (s) | Pushes/s | New connections | TIME_WAIT, app | TIME_WAIT, gateway |
+|---|---|---|---|---|---|---|---|---|---|
+| HTTP/2, 128 | 1 | `df03a9c3` | 11:28 | 12,230 | 0.83 | 14,810 | 1 | 0 | 0 |
+| HTTP/2, 128 | 2 | `3b5bd458` | 11:31 | 12,034 | 0.75 | 16,135 | 1 | 0 | 0 |
+| HTTP/2, 128 | 3 | `4d08b5ef` | 11:33 | 12,243 | 0.75 | 16,327 | 1 | 0 | 0 |
+| HTTP/2, 128 | 4 | `29fd839c` | 11:35 | 11,969 | 0.75 | 16,019 | 1 | 0 | 0 |
+| HTTP/2, 128 | 5 | `c1a9585e` | 11:37 | 11,990 | 0.74 | 16,185 | 1 | 0 | 0 |
+| HTTP/2, 128 | 6 | `bceb78e8` | 11:39 | 11,558 | 0.79 | 14,712 | 1 | 0 | 0 |
+| HTTP/2, 128 | 7 | `ff9b45d2` | 11:41 | 12,360 | 0.78 | 15,888 | 1 | 0 | 0 |
+| HTTP/2, 256 | 1 | `103e7e1a` | 11:43 | 49,499 | 2.81 | 17,624 | 3 | 0 | 0 |
+| HTTP/2, 256 | 2 | `61c3f390` | 11:45 | 50,426 | 2.72 | 18,508 | 1 | 0 | 0 |
+| HTTP/2, 256 | 3 | `9585de60` | 11:47 | 47,756 | 2.76 | 17,318 | 1 | 0 | 0 |
+| HTTP/2, 256 | 4 | `0f97ed13` | 11:49 | 49,762 | 2.67 | 18,669 | 1 | 0 | 0 |
+| HTTP/2, 256 | 5 | `eba24e46` | 11:51 | 49,153 | 2.51 | 19,574 | 1 | 0 | 0 |
+| HTTP/2, 256 | 6 | `22f10bdf` | 11:53 | 49,489 | 2.83 | 17,477 | 1 | 0 | 0 |
+| HTTP/2, 256 | 7 | `e9c39cf9` | 11:55 | 48,823 | 2.94 | 16,625 | 1 | 0 | 0 |
+| pool of 16, 128 | 1 | `9bd6207a` | 11:59 | 11,938 | 0.83 | 14,335 | 5,937 | 5,907 | 250 |
+| pool of 16, 128 | 2 | `9c1aff84` | 12:01 | 12,310 | 0.84 | 14,638 | 5,825 | 5,827 | 253 |
+| pool of 16, 128 | 3 | `539fc34f` | 12:03 | 12,384 | 0.85 | 14,550 | 5,913 | 5,913 | 264 |
+| pool of 16, 128 | 4 | `dc5d0ac5` | 12:05 | 12,544 | 0.84 | 14,864 | 6,058 | 6,050 | 259 |
+| pool of 16, 256 | 1 | `82cd9aea` | 12:07 | 48,218 | 4.19 | 11,518 | 24,866 | 24,833 | 507 |
+| pool of 16, 256 | 2 | `7e6f69b1` | 12:09 | 49,961 | 4.47 | 11,171 | 26,513 | 26,494 | 504 |
+| pool of 16, 256 | 3 | `fcaea28b` | 12:11 | 48,097 | 4.20 | 11,454 | 25,232 | 25,207 | 511 |
+| pool of 16, 256 | 4 | `7959c771` | 12:14 | 48,219 | 4.06 | 11,881 | 24,195 | 24,192 | 505 |
+| pool of 1024, 128 | 1 | `44fb70e7` | 12:42 | 11,867 | 0.72 | 16,444 | 601 | 142 | 479 |
+| pool of 1024, 128 | 2 | `dd47525a` | 12:44 | 12,447 | 0.80 | 15,548 | 513 | 176 | 729 |
+| pool of 1024, 128 | 3 | `6b231654` | 12:46 | 12,316 | 0.73 | 16,952 | 517 | 176 | 549 |
+| pool of 1024, 128 | 4 | `7ed45a7a` | 12:48 | 12,208 | 0.75 | 16,355 | 513 | 120 | 675 |
+| pool of 1024, 256 | 1 | `da0e494b` | 12:50 | 48,984 | 2.54 | 19,301 | 1,025 | 215 | 892 |
+| pool of 1024, 256 | 2 | `b4e51dbe` | 12:52 | 47,887 | 2.47 | 19,401 | 1,035 | 270 | 1,345 |
+| pool of 1024, 256 | 3 | `055f86d0` | 12:54 | 49,410 | 2.52 | 19,609 | 1,025 | 270 | 1,132 |
+| pool of 1024, 256 | 4 | `0318a51a` | 12:56 | 48,976 | 2.53 | 19,334 | 1,028 | 257 | 1,305 |
+
+</details>
+
+## 12. Java at 256 users: the gap to Go widens, and garbage collection is a likely reason
+
+Two rounds on 2026-12-20, with the setup of section 8 (4 sends at a time per message, 1 GB heap, `acceptCount`
+1024): seven runs at 128 users to warm up, then four at 256. Nothing was missed, and there were no errors, retries or
+overflows. The app opened 4 connections per user in each run (512 and 1,024), all of them in TIME_WAIT later on.
+
+Java against Go over HTTP/1.1 with the larger pool (Java at 128 users: runs 5-7; the others: without the first run):
+
+| | Java | Go | Java slower by |
+|---|---|---|---|
+| **128 users**: drain time (s) | 0.95 | 0.76 | |
+| Pushes/s | 12,744 | 16,285 | 22% |
+| **256 users**: drain time (s) | 4.39 | 2.51 | |
+| Pushes/s | 11,115 | 19,448 | 43% |
+
+Where the time goes in Java, averages of the same runs:
+
+| | 128 users | 256 users |
+|---|---|---|
+| GC pauses, app + gateway (s) | 0.23 + 0.18 = 0.41 | 1.39 + 0.92 = 2.31 |
+| As a share of the drain time | 44% | 53% |
+| Major collections per run, app + gateway | 1-2 | 7-8 |
+
+The GC figures cover 25 s around each run, so a little of it falls outside the drain, and pauses of the two processes
+can overlap. The shares are upper bounds.
+
+Conclusions:
+
+- **HTTP/1.1 as such does not explain the gap between Java and Go**: Go is faster over the same protocol, with as many
+  connections.
+- **Garbage collection is now the main suspect**, ahead of logging. SerialGC stops the whole process for every
+  collection, and a push stalls when either side is paused; Go collects mostly while the program runs. To test it, try
+  another collector (G1, ZGC) with the same heap. Not tested yet.
+- **256 users is close to what the Java driver can take**: the slowest deliveries took 4.3-4.6 s, and it gives each
+  bulk call 5 s.
+
+<details><summary>All runs</summary>
+
+| Round | # | Run | Started | Pushes | Drain time (s) | Pushes/s | New connections | TIME_WAIT, app | TIME_WAIT, gateway |
+|---|---|---|---|---|---|---|---|---|---|
+| 128 | 1 | `645ab4c0` | 13:34 | 11,600 | 3.33 | 3,484 | 512 | 512 | 213 |
+| 128 | 2 | `9867458b` | 13:36 | 12,227 | 1.58 | 7,730 | 512 | 512 | 200 |
+| 128 | 3 | `1fbd4aa0` | 13:38 | 12,247 | 1.03 | 11,858 | 512 | 512 | 140 |
+| 128 | 4 | `8b69d4e4` | 13:40 | 11,922 | 0.82 | 14,549 | 512 | 512 | 228 |
+| 128 | 5 | `3f45feca` | 13:42 | 11,984 | 0.92 | 12,973 | 512 | 512 | 218 |
+| 128 | 6 | `33e16fa6` | 13:44 | 12,089 | 1.03 | 11,703 | 512 | 512 | 218 |
+| 128 | 7 | `27598ddf` | 13:46 | 12,036 | 0.89 | 13,555 | 512 | 512 | 215 |
+| 256 | 1 | `cbb61f6d` | 13:48 | 49,364 | 4.27 | 11,565 | 1,024 | 1,024 | 448 |
+| 256 | 2 | `50b6bd54` | 13:50 | 49,547 | 4.59 | 10,795 | 1,024 | 1,024 | 401 |
+| 256 | 3 | `63bf22ab` | 13:52 | 48,741 | 4.29 | 11,368 | 1,024 | 1,024 | 370 |
+| 256 | 4 | `0dab2910` | 13:54 | 47,955 | 4.29 | 11,183 | 1,024 | 1,024 | 403 |
+
+</details>
