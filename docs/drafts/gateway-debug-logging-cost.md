@@ -39,20 +39,36 @@ One change at a time, each with the same rounds as in section 13 of the results 
 at 256), and each in its own commit. Compare with section 13: 15,352 pushes/s at 128 users, 15,496 at 256.
 
 ### 1. Read the message in one go (gateway)
-This is also a bug fix, so it comes first. `MessageRequest.handlePush` reads the message with
-`getReader().lines()`, which **changes it**:
-- **Accented characters are garbled** if the `Content-Type` has no `charset`: Tomcat then assumes ISO-8859-1. Our own
-  e2e app sends plain `application/json`, with the body in UTF-8. In a small test with the same code, `árvíz` arrived
-  as `Ã¡rvÃ­z`. The load test doesn't notice, because its messages are ASCII only.
-- `\r\n` becomes `\n`, and a line break at the end is lost.
+Written, 2026-12-20; its rounds are still to come. This was also a bug fix (`188b45d`). `MessageRequest.handlePush` read
+the message with `getReader().lines()`, which changed it:
+- **Accented characters were garbled** if the `Content-Type` had no `charset`, as with our own e2e app: Tomcat then
+  assumes ISO-8859-1. `árvíz` arrived as `Ã¡rvÃ­z`. The load test didn't notice, because its messages are ASCII only.
+- `\r\n` became `\n`, and a line break at the end was lost.
 
-The Go version reads the body as it is (`io.ReadAll`). Do the same: `getInputStream().readAllBytes()`, decoded as UTF-8
-unless the request names another charset. Add tests for accents and line breaks. Saves about 8 KB per push.
+It matters how the body is read. Measured in a small Tomcat, with a message of 400 bytes:
+
+| | Allocated per push |
+|---|---|
+| `getReader().lines()`, before | 9.5 KB |
+| `readAllBytes()`, as in `188b45d` | 17.3 KB: it always starts with a 16 KB buffer |
+| `readNBytes()` with the announced length, now | 0.9 KB |
+
+**There is now a size limit**, `WSGW_MAX_PUSH_BYTES`, 256 KB by default. A larger push is answered with 413. Streaming the
+message to the client instead would hold the connection's send lock while the body is being read, and a sender that fails
+halfway would leave the client with half a message.
 
 ### 2. Write the logs from a background thread (gateway and app)
 Put an asynchronous appender in front of the console, in both `logback.xml` files. One long-lived thread then encodes
 and writes all lines: it can reuse its buffers, and pushes no longer queue for the console. Saves about 22 KB per push
 in the gateway and 17 KB in the app.
+
+**No setting of the encoder does the same.** It accepts Jackson's shared pool, but that doesn't help: it seems to give the
+buffers back only once the thread is gone and garbage-collected. Measured with a new virtual thread per push:
+
+| Allocated per push | As now | Jackson's shared pool | Background thread |
+|---|---|---|---|
+| 1 log line | 20.2 KB | 20.0 KB | 1.8 KB |
+| 4 log lines | 23.5 KB | 23.6 KB | 6.0 KB |
 
 Logback's own `AsyncAppender` would do, but not with its default settings:
 - **`discardingThreshold` must be 0.** By default it drops DEBUG and INFO lines once its queue is 80% full. Lines would be
@@ -67,7 +83,8 @@ Set `processorCache` on the connector in `Wsgw.java`, next to `acceptCount`. `-1
 
 ### 4. Share Jackson's buffers between threads (app)
 Build the mapper in `WsgwClient` with `JsonRecyclerPools.sharedConcurrentDequePool()`, Jackson's pool for virtual
-threads. Saves about 13 KB per push, in the test app only. The gateway doesn't use Jackson for messages.
+threads, which is off by default in our versions. Measured for one message of 300 characters: 1.2 KB instead of 19.6 KB.
+Saves about 13 KB per push, in the test app only. The gateway doesn't use Jackson for messages.
 
 ### Afterwards
 Record once more with Flight Recorder, to check that the garbage is gone. If Java is still clearly slower than Go, a
