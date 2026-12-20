@@ -55,12 +55,17 @@ public class MessageRequest extends HttpFilter {
         }
     }
 
+    private static final class PushTooLarge extends Exception {
+    }
+
     private final MessagePusher messagePusher;
+    private final int maxPushBytes;
     private final AtomicInteger pushesInFlight = new AtomicInteger();
     private final Meters meters;
 
-    public MessageRequest(MessagePusher messagePusher, MeterRegistry meterRegistry) {
+    public MessageRequest(MessagePusher messagePusher, int maxPushBytes, MeterRegistry meterRegistry) {
         this.messagePusher = messagePusher;
+        this.maxPushBytes = maxPushBytes;
         this.meters = Meters.create(meterRegistry);
     }
 
@@ -91,6 +96,9 @@ public class MessageRequest extends HttpFilter {
             log.debug("Pushing message to client");
             messagePusher.push(connectionId, readMessage(req));
             log.debug("Message pushed to client");
+        } catch (PushTooLarge pushTooLarge) {
+            log.warn("Refused a push of more than {} bytes", maxPushBytes);
+            res.sendError(413 /*Content Too Large*/, "Message too large");
         } catch (ConnectionGone connectionGone) {
             // The registration gate gave up on this connection; not send congestion.
             res.sendError(410 /*Gone*/, "Connection gone");
@@ -107,8 +115,17 @@ public class MessageRequest extends HttpFilter {
     }
 
     // Not with getReader(): it decodes as ISO-8859-1 when the request names no charset, as is usual for JSON
-    private static String readMessage(HttpServletRequest req) throws IOException {
-        var body = req.getInputStream().readAllBytes();
+    private String readMessage(HttpServletRequest req) throws IOException, PushTooLarge {
+        long announced = req.getContentLengthLong(); // -1 if the body is sent in chunks
+        if (announced > maxPushBytes) {
+            throw new PushTooLarge();
+        }
+        var in = req.getInputStream();
+        // Not readAllBytes(): it allocates 16 KB even for a message of a few hundred bytes
+        var body = in.readNBytes(announced >= 0 ? (int) announced : maxPushBytes);
+        if (in.read() != -1) {
+            throw new PushTooLarge();
+        }
         var charset = req.getCharacterEncoding();
         return charset == null ? new String(body, StandardCharsets.UTF_8) : new String(body, charset);
     }

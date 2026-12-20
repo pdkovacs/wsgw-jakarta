@@ -54,8 +54,16 @@ record WebsocketTestClient(String wsgwServer, HttpClient httpClient, TestClientE
 
     public void postMessageFromApp(String message, Charset encoding, String contentType)
             throws IOException, InterruptedException, URISyntaxException {
-        push(pushRequest()
-                .POST(HttpRequest.BodyPublishers.ofString(message, encoding))
+        postFromApp(HttpRequest.BodyPublishers.ofString(message, encoding), contentType);
+    }
+
+    /**
+     * @return the HTTP status the gateway answered with
+     */
+    public int postFromApp(HttpRequest.BodyPublisher body, String contentType)
+            throws IOException, InterruptedException, URISyntaxException {
+        return push(pushRequest()
+                .POST(body)
                 .header("Content-Type", contentType)
                 .build());
     }
@@ -66,14 +74,14 @@ record WebsocketTestClient(String wsgwServer, HttpClient httpClient, TestClientE
         return HttpRequest.newBuilder(new URI(msgToClientUrl)).timeout(pushRequestTimeout);
     }
 
-    private void push(HttpRequest request) throws IOException, InterruptedException {
+    private int push(HttpRequest request) throws IOException, InterruptedException {
         var tcLoggerr = logger.with("method", "postMessageFromApp").with("connId", connectionId);
         for (int attempt = 1; ; attempt++) {
             try {
                 tcLoggerr.debug("Sending request...");
                 var response = httpClient.send(request, HttpResponse.BodyHandlers.discarding());
                 tcLoggerr.debug("Request sent received response: {}", response);
-                return;
+                return response.statusCode();
             } catch (IOException e) {
                 if (attempt >= PUSH_ATTEMPTS) {
                     throw e;

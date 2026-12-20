@@ -52,7 +52,7 @@ Client                  wsgw                              Backend
 | Method | Path | Purpose |
 |---|---|---|
 | `GET`  | `/connect` | Client opens a WebSocket. |
-| `POST` | `/message/{connectionId}` | Backend delivers a message to a client. Returns **429** when the connection is under backpressure — see [docs/backpressure.md](docs/backpressure.md). |
+| `POST` | `/message/{connectionId}` | Backend delivers a message to a client. Returns **429** when the connection is under backpressure — see [docs/backpressure.md](docs/backpressure.md) — and **413** when the message is larger than `WSGW_MAX_PUSH_BYTES`. |
 | `POST` | `/disconnect/{connectionId}` | Backend forces a connection closed. |
 
 ### Expected from the backend
@@ -87,6 +87,7 @@ Configuration is via environment variables, read at startup:
 | Variable | Default | Description |
 |---|---|---|
 | `WSGW_APP_BASE_URL` | — | Base URL of the backend (e.g. `http://app:8080`). **Required.** |
+| `WSGW_MAX_PUSH_BYTES` | `262144` | Largest message accepted from the backend, in bytes (default 256 KB). |
 | `WSGW_APPWARD_DISPATCHER_QUEUE_SIZE` | `20` | Per-connection buffer bound for frames relayed to the backend. |
 
 ## Backpressure

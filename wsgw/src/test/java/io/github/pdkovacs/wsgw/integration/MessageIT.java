@@ -9,7 +9,9 @@ import org.junit.jupiter.api.io.TempDir;
 
 import io.github.pdkovacs.wsgw.logging.CtxLogger;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.net.http.HttpRequest;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Collection;
@@ -93,6 +95,36 @@ public class MessageIT {
                 wsgwTestContext.getWsgwServerName(), wsgwTestContext.fakeAppConfig.getApiKey());
 
         wsTestClient.postMessageFromApp("árvíz", ISO_8859_1, "text/plain; charset=ISO-8859-1");
+
+        assertMessageToClient(wsTestClient, "árvíz");
+    }
+
+    @Test
+    @Timeout(3)
+    void refusesAPushAboveTheSizeLimit() throws Exception {
+        this.wsgwTestContext.connectionIdGeneratorMock.roll();
+        var wsTestClient = wsgwTestContext.wsTestClients.connect(
+                wsgwTestContext.getWsgwServerName(), wsgwTestContext.fakeAppConfig.getApiKey());
+        var tooLarge = new byte[wsgwTestContext.wsgwConfig.getMaxPushBytes() + 1];
+        var withLength = HttpRequest.BodyPublishers.ofByteArray(tooLarge);
+        var inChunks = HttpRequest.BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(tooLarge));
+
+        assertThat(wsTestClient.postFromApp(withLength, "text/plain")).isEqualTo(413);
+        assertThat(wsTestClient.postFromApp(inChunks, "text/plain")).isEqualTo(413);
+
+        // The client has received nothing of the two, and its connection still works
+        assertMessageToClient(wsTestClient, wsTestClient.postMessageFromApp());
+    }
+
+    @Test
+    @Timeout(3)
+    void deliversAPushSentInChunks() throws Exception {
+        this.wsgwTestContext.connectionIdGeneratorMock.roll();
+        var wsTestClient = wsgwTestContext.wsTestClients.connect(
+                wsgwTestContext.getWsgwServerName(), wsgwTestContext.fakeAppConfig.getApiKey());
+        var inChunks = HttpRequest.BodyPublishers.ofInputStream(() -> new ByteArrayInputStream("árvíz".getBytes(UTF_8)));
+
+        assertThat(wsTestClient.postFromApp(inChunks, "text/plain")).isEqualTo(200);
 
         assertMessageToClient(wsTestClient, "árvíz");
     }

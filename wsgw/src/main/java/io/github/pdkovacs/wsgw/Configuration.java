@@ -20,6 +20,9 @@ public class Configuration {
 
     private String appBaseUrl;
 
+    // Pushes are held in memory as a whole, so their size has to have a limit
+    private int maxPushBytes = 256 * 1024;
+
     // -----------------------------------------------------------------------------
     // --- registration gate, shared by the flows (docs/backpressure.md §2.2) ---
     // -----------------------------------------------------------------------------
@@ -99,6 +102,14 @@ public class Configuration {
 
     public void setAppBaseUrl(String appBaseUrl) {
         this.appBaseUrl = appBaseUrl;
+    }
+
+    public int getMaxPushBytes() {
+        return maxPushBytes;
+    }
+
+    public void setMaxPushBytes(int maxPushBytes) {
+        this.maxPushBytes = maxPushBytes;
     }
 
     public Path getBaseDir() {
@@ -290,6 +301,7 @@ public class Configuration {
         config.setServerPort(env.intVar("WSGW_SERVER_PORT", config.getServerPort()));
         config.setAppBaseUrl(env.required("WSGW_APP_BASE_URL"));
         config.setBaseDir(env.pathVar("WSGW_BASE_DIR", null));
+        config.setMaxPushBytes(env.intVar("WSGW_MAX_PUSH_BYTES", config.getMaxPushBytes()));
 
         config.setRegistrationWaitTimeout(env.durationVar("WSGW_REGISTRATION_WAIT_TIMEOUT", config.getRegistrationWaitTimeout()));
 

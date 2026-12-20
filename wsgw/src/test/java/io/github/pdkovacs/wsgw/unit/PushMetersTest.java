@@ -37,6 +37,7 @@ import static org.mockito.Mockito.when;
 public class PushMetersTest {
 
     private static final long HOLD_MILLIS = 50;
+    private static final int MAX_PUSH_BYTES = 1024;
 
     private final MeterRegistry registry = new SimpleMeterRegistry();
 
@@ -49,7 +50,7 @@ public class PushMetersTest {
             allStarted.countDown();
             allStarted.await();
             Thread.sleep(HOLD_MILLIS);
-        }, registry);
+        }, MAX_PUSH_BYTES, registry);
 
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
             var results = IntStream.range(0, pushes)
@@ -77,7 +78,7 @@ public class PushMetersTest {
         MessagePusher refusing = (connectionId, _) -> {
             throw new SendLockWaitTimedOut(connectionId);
         };
-        var underTest = new MessageRequest(refusing, registry);
+        var underTest = new MessageRequest(refusing, MAX_PUSH_BYTES, registry);
 
         push(underTest);
         push(underTest);
@@ -102,7 +103,8 @@ public class PushMetersTest {
         var request = mock(HttpServletRequest.class);
         when(request.getServletPath()).thenReturn(WsgwPaths.MESSAGE_FROM_APP + "/connection-1");
         var body = mock(ServletInputStream.class);
-        when(body.readAllBytes()).thenReturn("a message".getBytes(UTF_8));
+        when(body.readNBytes(anyInt())).thenReturn("a message".getBytes(UTF_8));
+        when(body.read()).thenReturn(-1);
         when(request.getInputStream()).thenReturn(body);
 
         var status = new AtomicInteger(HttpServletResponse.SC_OK);
