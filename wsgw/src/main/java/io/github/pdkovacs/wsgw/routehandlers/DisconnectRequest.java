@@ -26,6 +26,7 @@ public class DisconnectRequest extends HttpFilter {
 
         if (!req.getServletPath().startsWith(WsgwPaths.DISCONNECT_FROM_APP)) {
             res.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+            return;
         }
 
         var connectionId = ConnectionIdExtractor.extract(req.getServletPath(), 1);
