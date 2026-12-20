@@ -630,3 +630,56 @@ switch. ZGC is worth a look if G1's pauses ever turn out to be too long.
 | 256 | 4 | `58d601b7` | 16:47 | 48,510 | 3.10 | 15,646 | 1,024 | 1,024 | 497 |
 
 </details>
+
+## 14. Where Java's garbage comes from: mostly buffers that are used for one push
+
+Two rounds on 2026-12-20, the same as with G1 in section 13, with Flight Recorder on in the gateway and the app
+(`-XX:StartFlightRecording:settings=profile,duration=40m,filename=/tmp/run.jfr`). Runs 2-4 at 256 users were analysed.
+There were no errors. Recording made the runs 7-9% slower, so their speed is not comparable.
+
+| Allocated per push | Java | Go, HTTP/1.1, pool of 1024 |
+|---|---|---|
+| Gateway | 77 KB | 10 KB |
+| App | 62 KB | 21 KB |
+
+Java's figures are estimates from samples, Go's come from its runtime metrics (`gc_heap_allocs_bytes_total`).
+
+| Share by area | Gateway | App |
+|---|---|---|
+| Logging | 48% | 33% |
+| Tomcat | 39% | - |
+| JSON, messages only | - | 28% |
+| HTTP client | - | 27% |
+| Our own code and the rest | 13% | 12% |
+
+### The main causes
+
+| Cause | Per push | Seen in the stack traces |
+|---|---|---|
+| The log encoder's buffers | gateway 22 KB, app 17 KB | `BufferRecycler`, `ReusableByteBuffer`, created by `ThreadLocalHolder` |
+| Jackson's buffers for the messages | app 13 KB | `BufferRecycler`, from `WsgwClient.sendToConnection` |
+| Tomcat's connection handlers, created again and again | gateway 15 KB | `AbstractHttp11Protocol.createProcessor` |
+| Reading the message line by line | gateway 8 KB | `CoyoteReader.readLine`, from `MessageRequest.handlePush` |
+| Waiting for the console | gateway 5 KB | `StackChunk`, from `OutputStreamAppender.writeBytes` |
+
+- **Virtual threads defeat buffers that are kept per thread.** Jackson and the log encoder keep their buffers in a
+  `ThreadLocal`, to reuse them for the next call. Every push runs on a new virtual thread, in the gateway and in the
+  app, so each one starts with new buffers of about 8 KB and throws them away at the end.
+- **Writing fewer log lines would hardly help with that.** The lines of one push share the buffers, so even a single
+  line costs the full set.
+- **Tomcat keeps only 200 unused connection handlers** (`processorCache`), while up to 1,024 connections are in use.
+  This is the likely cause of the third row. It has not been tested.
+- **Pushes queue for the console.** All log lines go through one lock. When a virtual thread has to wait, the JVM
+  stores its stack on the heap (`StackChunk`). Nearly all of those in the gateway came from waiting for this lock, so
+  logging costs waiting time as well as memory.
+
+Together, the first four rows are about 60% of the gateway's garbage and half of the app's. The plan for them is in
+[the logging draft](gateway-debug-logging-cost.md#plan-less-garbage). How much faster Java gets without this garbage
+has to be measured.
+
+### How it was measured
+
+Flight Recorder samples single allocations (`jdk.ObjectAllocationSample`), each with the class, the stack trace, and
+the number of bytes the thread has allocated since its last sample. The areas come from the package names in the stack
+trace: it counts as logging if Logback, SLF4J or the Logstash encoder appear anywhere in it, otherwise as the area
+closest to the allocation. There were about 3,600 samples per process, so shares around 1% mean nothing.

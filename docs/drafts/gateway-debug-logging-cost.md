@@ -3,6 +3,11 @@
 Draft, 2026-12-20. Split off from [the HTTP/1.1 investigation](e2e-http1-vs-http2-plan.md), to keep that one
 focused.
 
+**Update, 2026-12-20:** a Flight Recorder recording shows that logging creates more garbage than anything else, 48% in
+the gateway and 33% in the app, and that pushes queue for the console
+([results](e2e-p99-vs-go-measurements.md#14-where-javas-garbage-comes-from-mostly-buffers-that-are-used-for-one-push)).
+How much speed that costs is still open. The [plan](#plan-less-garbage) below covers logging and the other causes found.
+
 ## Why it is a suspect
 - With the cap and the small heap out of the way, throughput levels off at about 13,000-14,000 pushes/s, whether
   128 or 512 pushes are in flight ([results](e2e-p99-vs-go-measurements.md#10-the-sweep-1-4-and-16-sends-at-a-time-per-message)).
@@ -14,8 +19,13 @@ focused.
 ## Why it may not be
 - The Go gateway also runs at debug level and is believed to log about as much per push, yet to be faster. Neither
   has been measured.
+- Answered in part: the number of lines matters less than how they are written. The Go version uses zerolog, which is
+  built to allocate very little.
 
 ## How to test it
+Step 2 of the plan below replaces this test: it keeps the debug lines. This one remains useful for finding out
+what logging costs altogether.
+
 - Make the gateway's log level an env setting in `wsgw/src/main/resources/logback.xml`, still DEBUG by default:
   `<logger name="io.github.pdkovacs.wsgw" level="${WSGW_LOG_LEVEL:-DEBUG}"/>`. Tried on 2026-12-19: logback reads
   the variable, and falls back to DEBUG without it. Add it to the README's table of environment variables.
@@ -23,5 +33,42 @@ focused.
 - Leave the app at DEBUG: the drain time is calculated from its log lines.
 - If throughput rises clearly, logging is the limit, or a large part of it. If it doesn't, profile the gateway.
 
-## If it is the limit
-- Options: fewer lines per push, an asynchronous appender, or INFO by default.
+## Plan: less garbage
+
+One change at a time, each with the same rounds as in section 13 of the results (G1, seven runs at 128 users, then four
+at 256), and each in its own commit. Compare with section 13: 15,352 pushes/s at 128 users, 15,496 at 256.
+
+### 1. Read the message in one go (gateway)
+This is also a bug fix, so it comes first. `MessageRequest.handlePush` reads the message with
+`getReader().lines()`, which **changes it**:
+- **Accented characters are garbled** if the `Content-Type` has no `charset`: Tomcat then assumes ISO-8859-1. Our own
+  e2e app sends plain `application/json`, with the body in UTF-8. In a small test with the same code, `árvíz` arrived
+  as `Ã¡rvÃ­z`. The load test doesn't notice, because its messages are ASCII only.
+- `\r\n` becomes `\n`, and a line break at the end is lost.
+
+The Go version reads the body as it is (`io.ReadAll`). Do the same: `getInputStream().readAllBytes()`, decoded as UTF-8
+unless the request names another charset. Add tests for accents and line breaks. Saves about 8 KB per push.
+
+### 2. Write the logs from a background thread (gateway and app)
+Put an asynchronous appender in front of the console, in both `logback.xml` files. One long-lived thread then encodes
+and writes all lines: it can reuse its buffers, and pushes no longer queue for the console. Saves about 22 KB per push
+in the gateway and 17 KB in the app.
+
+Logback's own `AsyncAppender` would do, but not with its default settings:
+- **`discardingThreshold` must be 0.** By default it drops DEBUG and INFO lines once its queue is 80% full. Lines would be
+  missing, and our measurements count the app's DEBUG lines.
+- **`queueSize` must be larger** than the default 256, for example 8192.
+- **A full queue** makes the pushes wait again, as now (`neverBlock` stays false). No lines are lost.
+- **At shutdown** the queue has to be written out, or the last lines are lost. In a crash they are lost anyway.
+
+### 3. Keep more connection handlers in Tomcat (gateway)
+Set `processorCache` on the connector in `Wsgw.java`, next to `acceptCount`. `-1` keeps them all, in line with
+`maxConnections`. The price is memory: they are kept after a peak. Saves about 15 KB per push, if this is the cause.
+
+### 4. Share Jackson's buffers between threads (app)
+Build the mapper in `WsgwClient` with `JsonRecyclerPools.sharedConcurrentDequePool()`, Jackson's pool for virtual
+threads. Saves about 13 KB per push, in the test app only. The gateway doesn't use Jackson for messages.
+
+### Afterwards
+Record once more with Flight Recorder, to check that the garbage is gone. If Java is still clearly slower than Go, a
+CPU profile is next.
