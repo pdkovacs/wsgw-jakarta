@@ -65,6 +65,11 @@ public class Wsgw {
         // kernel drops the connection attempt and the client retries only a second later. The kernel caps this
         // value at net.core.somaxconn.
         tomcat.getConnector().setProperty("acceptCount", "1024");
+        // Keep every request handler for reuse. Tomcat's default keeps 200, as many as it has platform threads by
+        // default, so with those none is ever thrown away. Virtual threads have no such limit: with 1024 pushes at a
+        // time, Tomcat created a new handler for 4 of every 5 requests, about 15 KB of garbage per push. The price is
+        // that they stay in memory after a peak.
+        tomcat.getConnector().setProperty("processorCache", "-1");
 
         var appwardRequest = new Request(configuration.getAppBaseUrl());
 
