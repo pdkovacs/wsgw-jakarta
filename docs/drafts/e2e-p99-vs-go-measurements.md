@@ -745,3 +745,71 @@ Standing still, as in section 13:
 | 256 | 4 | `208fb12f` | 20:16 | 48,647 | 1.93 | 25,202 | 1,024 | 1,024 | 503 |
 
 </details>
+
+## 16. Handlers and buffers for virtual threads, and logging in Go
+
+### The rounds: nothing slower
+Two rounds on 2026-12-20, as in section 15, with steps 3 and 4 of the
+[plan against garbage](gateway-debug-logging-cost.md#plan-less-garbage):
+- The gateway keeps all of Tomcat's request handlers (`8c909b1`). Tomcat keeps 200 by default, as many as its platform
+  threads. With virtual threads and 1,024 requests at a time, a small Tomcat created 24,011 handlers for 30,720
+  requests. With no limit, it created 1,024.
+- The app shares Jackson's buffers between threads (`4a5010a`).
+
+Nothing was missed, and there were no errors, retries or overflows. Pushes per second, averages of the warm runs:
+
+| | Logging only (section 15) | With both changes |
+|---|---|---|
+| **128 users** | 23,654 | 23,601 |
+| **256 users** | 24,281 | 25,420 (+5%) |
+
+The gain at 256 users came without fewer pauses, so it may be noise. What counts here is that nothing got slower.
+
+### Does logging slow Go down too?
+A benchmark on the laptop, outside the cluster: 50,000 pushes, 1,024 at a time, 4 debug lines each, with the fields of
+each gateway's real lines (294 bytes per line in Go, 282 in Java). Output went through a pipe into a file, as in a pod.
+Medians of three runs:
+
+| Lines per second | Go (zerolog) | Java (Logback) |
+|---|---|---|
+| Synchronous, as Go logs now | 760,000 | 296,000 |
+| From a background thread | 960,000 (+26%) | 452,000 (+53%) |
+| Debug lines switched off | 8,500,000 | 4,300,000 |
+
+| Garbage per push | Go | Java |
+|---|---|---|
+| Synchronous | 0.8 KB | 26.4 KB |
+| From a background thread | 2.0 KB, for the copy into the queue | 8.4 KB |
+
+Into `/dev/null` instead of a pipe, the background thread gained Go 13% and Java 58%.
+
+- **Go's synchronous logging makes almost no garbage**, because zerolog keeps its buffers in a `sync.Pool`, which
+  works per processor, not per goroutine. Java's equivalent, `ThreadLocal`, works per thread, which is no use with a new
+  virtual thread for every push.
+- **The pipe costs Go something too**: its gain from a background thread is twice as large through the pipe as into
+  nothing, so goroutines wait for each other at stdout. Far less than Java did, though.
+- **Expected effect in the e2e test: a few percent at most.** At 19,400 pushes/s, the Go gateway uses about a tenth of
+  what its logging can manage, if it writes 4 lines per push as well (not counted). Java, at 24,000 pushes/s, used about
+  a third of what its synchronous logging could manage.
+- Limits: the pushes do nothing but log, `cat` reads faster than the container runtime, and the laptop has 16 cores.
+
+A round with the Go gateway at INFO would check the expectation. It measures not logging at all: an upper limit for
+a background thread. The app has to stay at DEBUG, because the pushes per second are counted from its log lines.
+
+<details><summary>All runs</summary>
+
+| Round | # | Run | Started | Pushes | Drain time (s) | Pushes/s | New connections | TIME_WAIT, app | TIME_WAIT, gateway |
+|---|---|---|---|---|---|---|---|---|---|
+| 128 | 1 | `96416fc5` | 22:04 | 11,862 | 1.86 | 6,377 | 512 | 512 | 247 |
+| 128 | 2 | `c36a5f45` | 22:06 | 12,448 | 1.08 | 11,525 | 512 | 512 | 254 |
+| 128 | 3 | `ad986dc8` | 22:08 | 12,141 | 0.62 | 19,480 | 512 | 512 | 253 |
+| 128 | 4 | `50e55d89` | 22:10 | 12,255 | 0.57 | 21,343 | 512 | 512 | 245 |
+| 128 | 5 | `8f0dcde0` | 22:12 | 11,828 | 0.49 | 24,060 | 512 | 512 | 250 |
+| 128 | 6 | `0e1a4479` | 22:14 | 12,495 | 0.54 | 22,994 | 512 | 512 | 255 |
+| 128 | 7 | `2559345f` | 22:16 | 12,522 | 0.53 | 23,750 | 512 | 512 | 250 |
+| 256 | 1 | `b9260345` | 22:19 | 48,560 | 2.08 | 23,379 | 1,024 | 1,024 | 511 |
+| 256 | 2 | `78702ce1` | 22:21 | 49,238 | 2.05 | 23,968 | 1,024 | 1,024 | 512 |
+| 256 | 3 | `74a9186a` | 22:23 | 49,091 | 1.88 | 26,101 | 1,024 | 1,024 | 512 |
+| 256 | 4 | `89eb7ce6` | 22:25 | 47,985 | 1.83 | 26,191 | 1,024 | 1,024 | 507 |
+
+</details>

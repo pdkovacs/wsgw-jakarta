@@ -8,5 +8,4 @@ are not tracked by this list.
 2. [e2e-app: stopping while a bulk send is running](e2e-app-stop-during-bulk-send.md).
    Planned; waits for step 3 of item 1.
 3. [backpressure.md: metrics are exported now](backpressure-stale-export-status.md). Planned.
-4. [Does DEBUG logging limit the gateway's throughput?](gateway-debug-logging-cost.md). Answered: yes, and fixed. Steps 3 and 4
-   of its plan are optional.
+4. [Does DEBUG logging limit the gateway's throughput?](gateway-debug-logging-cost.md). Answered: yes, and fixed.

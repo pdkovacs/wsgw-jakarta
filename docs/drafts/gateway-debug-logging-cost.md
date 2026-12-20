@@ -102,15 +102,20 @@ The encoder library's own background appender was no option: it relies on `sun.m
 removed from the JDK, and in a quick trial its lines never arrived (not looked into).
 
 ### 3. Keep more connection handlers in Tomcat (gateway)
+**Done**, 2026-12-20 (`8c909b1`), measured together with step 4 ([results](e2e-p99-vs-go-measurements.md#16-handlers-and-buffers-for-virtual-threads-and-logging-in-go)): nothing got slower. It is needed
+because of virtual threads: Tomcat's default of 200 matches its platform threads.
+
 Set `processorCache` on the connector in `Wsgw.java`, next to `acceptCount`. `-1` keeps them all, in line with
 `maxConnections`. The price is memory: they are kept after a peak. Saves about 15 KB per push, if this is the cause.
 
 ### 4. Share Jackson's buffers between threads (app)
+**Done**, 2026-12-20 (`4a5010a`), measured together with step 3. Also needed because of virtual threads.
+
 Build the mapper in `WsgwClient` with `JsonRecyclerPools.sharedConcurrentDequePool()`, Jackson's pool for virtual
 threads, which is off by default in our versions. Measured for one message of 300 characters: 1.2 KB instead of 19.6 KB.
 Saves about 13 KB per push, in the test app only. The gateway doesn't use Jackson for messages.
 
 ### Afterwards
-Java is faster than Go since step 2, so steps 3 and 4 are optional now. Together they would save about 28 KB per push.
-From here on, compare with section 15 of the results: 23,654 pushes/s at 128 users, 24,281 at 256. Another recording with
-Flight Recorder would show how much garbage is left.
+All four steps are done. From here on, compare with section 16 of the results: 23,601 pushes/s at 128 users, 25,420 at
+256. Another recording with Flight Recorder would show how much garbage is left. Whether logging slows Go down too:
+probably only a little ([benchmark](e2e-p99-vs-go-measurements.md#16-handlers-and-buffers-for-virtual-threads-and-logging-in-go)).
