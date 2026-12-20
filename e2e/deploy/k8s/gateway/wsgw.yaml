@@ -36,9 +36,10 @@ spec:
             - name: TCP_METRICS_ENABLED
               value: "true"
             # With the default 126 MB heap, the load tests mostly measured garbage collection.
-            # SerialGC is what the JVM chose at that size; with more memory it would pick G1.
+            # G1 for its short pauses: every pause delays all users. Set explicitly, because
+            # the JVM picks SerialGC for small pods, and its pauses took up half of a load test.
             - name: JAVA_TOOL_OPTIONS
-              value: "-XX:+UseSerialGC -Xmx1g"
+              value: "-XX:+UseG1GC -Xmx1g"
           resources:
             requests:
               memory: "128M"
