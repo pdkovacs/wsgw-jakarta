@@ -9,20 +9,20 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
-import java.io.BufferedReader;
-import java.io.StringReader;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -101,7 +101,9 @@ public class PushMetersTest {
     private static void push(MessageRequest underTest) throws Exception {
         var request = mock(HttpServletRequest.class);
         when(request.getServletPath()).thenReturn(WsgwPaths.MESSAGE_FROM_APP + "/connection-1");
-        when(request.getReader()).thenReturn(new BufferedReader(new StringReader("a message")));
+        var body = mock(ServletInputStream.class);
+        when(body.readAllBytes()).thenReturn("a message".getBytes(UTF_8));
+        when(request.getInputStream()).thenReturn(body);
 
         var status = new AtomicInteger(HttpServletResponse.SC_OK);
         var response = mock(HttpServletResponse.class);

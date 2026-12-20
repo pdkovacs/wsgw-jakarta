@@ -20,6 +20,8 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.*;
 
+import static java.nio.charset.StandardCharsets.ISO_8859_1;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.fail;
 
@@ -68,6 +70,31 @@ public class MessageIT {
             logger.error("Exception occurred during sending a message", e);
             throw new RuntimeException(e);
         }
+    }
+
+    @Test
+    @Timeout(3)
+    void deliversAPushUnchanged() throws Exception {
+        this.wsgwTestContext.connectionIdGeneratorMock.roll();
+        var wsTestClient = wsgwTestContext.wsTestClients.connect(
+                wsgwTestContext.getWsgwServerName(), wsgwTestContext.fakeAppConfig.getApiKey());
+        var accentsAndLineBreaks = "árvíztűrő €\r\nsecond line\n\n";
+
+        wsTestClient.postMessageFromApp(accentsAndLineBreaks, UTF_8, "application/json");
+
+        assertMessageToClient(wsTestClient, accentsAndLineBreaks);
+    }
+
+    @Test
+    @Timeout(3)
+    void decodesAPushWithTheCharsetItNames() throws Exception {
+        this.wsgwTestContext.connectionIdGeneratorMock.roll();
+        var wsTestClient = wsgwTestContext.wsTestClients.connect(
+                wsgwTestContext.getWsgwServerName(), wsgwTestContext.fakeAppConfig.getApiKey());
+
+        wsTestClient.postMessageFromApp("árvíz", ISO_8859_1, "text/plain; charset=ISO-8859-1");
+
+        assertMessageToClient(wsTestClient, "árvíz");
     }
 
     @Test

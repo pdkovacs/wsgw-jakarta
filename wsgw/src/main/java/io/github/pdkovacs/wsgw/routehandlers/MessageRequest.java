@@ -16,9 +16,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.stream.Collectors;
 
 public class MessageRequest extends HttpFilter {
 
@@ -89,8 +89,7 @@ public class MessageRequest extends HttpFilter {
         var log = logger.with("connId", connectionId);
         try {
             log.debug("Pushing message to client");
-            var message = req.getReader().lines().collect(Collectors.joining(System.lineSeparator()));
-            messagePusher.push(connectionId, message);
+            messagePusher.push(connectionId, readMessage(req));
             log.debug("Message pushed to client");
         } catch (ConnectionGone connectionGone) {
             // The registration gate gave up on this connection; not send congestion.
@@ -105,5 +104,12 @@ public class MessageRequest extends HttpFilter {
             log.warn("Failed to push message to client", e);
             res.sendError(HttpServletResponse.SC_BAD_GATEWAY, "failed to reach application");
         }
+    }
+
+    // Not with getReader(): it decodes as ISO-8859-1 when the request names no charset, as is usual for JSON
+    private static String readMessage(HttpServletRequest req) throws IOException {
+        var body = req.getInputStream().readAllBytes();
+        var charset = req.getCharacterEncoding();
+        return charset == null ? new String(body, StandardCharsets.UTF_8) : new String(body, charset);
     }
 }

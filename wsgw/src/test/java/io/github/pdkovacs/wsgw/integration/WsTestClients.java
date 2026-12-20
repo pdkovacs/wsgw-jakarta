@@ -13,6 +13,7 @@ import java.net.URISyntaxException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.Charset;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -46,20 +47,33 @@ record WebsocketTestClient(String wsgwServer, HttpClient httpClient, TestClientE
 
     public @NonNull String postMessageFromApp()
             throws IOException, InterruptedException, URISyntaxException {
-        var tcLoggerr = logger.with("method", "postMessageFromApp").with("connId", connectionId);
         final String messageFromApp = "%s from app over %s".formatted(Math.random(), connectionId());
+        push(pushRequest().POST(HttpRequest.BodyPublishers.ofString(messageFromApp)).build());
+        return messageFromApp;
+    }
+
+    public void postMessageFromApp(String message, Charset encoding, String contentType)
+            throws IOException, InterruptedException, URISyntaxException {
+        push(pushRequest()
+                .POST(HttpRequest.BodyPublishers.ofString(message, encoding))
+                .header("Content-Type", contentType)
+                .build());
+    }
+
+    private HttpRequest.Builder pushRequest() throws URISyntaxException {
         String msgToClientPath = "/%s/%s".formatted(WsgwPaths.MESSAGE_FROM_APP, connectionId);
         String msgToClientUrl = "http://%s%s".formatted(wsgwServer, msgToClientPath);
-        HttpRequest request = HttpRequest.newBuilder(new URI(msgToClientUrl))
-                .POST(HttpRequest.BodyPublishers.ofString(messageFromApp))
-                .timeout(pushRequestTimeout)
-                .build();
+        return HttpRequest.newBuilder(new URI(msgToClientUrl)).timeout(pushRequestTimeout);
+    }
+
+    private void push(HttpRequest request) throws IOException, InterruptedException {
+        var tcLoggerr = logger.with("method", "postMessageFromApp").with("connId", connectionId);
         for (int attempt = 1; ; attempt++) {
             try {
                 tcLoggerr.debug("Sending request...");
                 var response = httpClient.send(request, HttpResponse.BodyHandlers.discarding());
                 tcLoggerr.debug("Request sent received response: {}", response);
-                return messageFromApp;
+                return;
             } catch (IOException e) {
                 if (attempt >= PUSH_ATTEMPTS) {
                     throw e;
