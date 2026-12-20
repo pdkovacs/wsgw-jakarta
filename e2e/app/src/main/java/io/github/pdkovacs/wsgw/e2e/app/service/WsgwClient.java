@@ -1,5 +1,7 @@
 package io.github.pdkovacs.wsgw.e2e.app.service;
 
+import com.fasterxml.jackson.core.JsonFactory;
+import com.fasterxml.jackson.core.util.JsonRecyclerPools;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.pdkovacs.wsgw.WsgwPaths;
 import io.github.pdkovacs.wsgw.e2e.common.dto.E2EMessage;
@@ -23,7 +25,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class WsgwClient {
 
     private static final CtxLogger logger = CtxLogger.of(WsgwClient.class);
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    // Jackson keeps its buffers per thread by default, which is no use when every push runs on a new virtual
+    // thread: it allocated about 19 KB for each message. Its shared pool makes that about 1 KB.
+    private static final ObjectMapper MAPPER = new ObjectMapper(JsonFactory.builder()
+            .recyclerPool(JsonRecyclerPools.sharedConcurrentDequePool())
+            .build());
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(10);
 
     private final HttpClient httpClient;
