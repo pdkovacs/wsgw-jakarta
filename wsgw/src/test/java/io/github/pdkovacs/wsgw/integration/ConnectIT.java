@@ -4,6 +4,10 @@ import io.github.pdkovacs.wsgw.logging.CtxLogger;
 import io.github.pdkovacs.wsgw.CircuitBreaker;
 import io.github.pdkovacs.wsgw.Configuration;
 import io.github.pdkovacs.wsgw.routehandlers.ConnectionRequest;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.instrumentation.micrometer.v1_5.OpenTelemetryMeterRegistry;
 import jakarta.servlet.http.HttpServletResponse;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -19,6 +23,7 @@ import java.util.concurrent.CountDownLatch;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -180,16 +185,38 @@ public class ConnectIT {
     @Test
     @Timeout(6)
     void excessInflightConnectThrows503(@TempDir Path tempDir) throws Exception {
-        var mLogger = logger.with("method", "excessInflightConnectThrows503");
-        int maxInFlightConnects = 1;
         int latencySeconds = 2;
+        connectInExcessOfInflightLimit(tempDir, latencySeconds, new SimpleMeterRegistry(), response -> {
+            assertRetryAfterWithinJitteredRange(response, latencySeconds, ConnectionRequest.MIN_ADMISSION_HOLD_DOWN_JITTER_FRACTION);
+            assertThat(wsgwTestContext.meters.inflightConnects()).isEqualTo(1);
+        });
+    }
+
+    // Main exports through an OpenTelemetryMeterRegistry. The Retry-After must not depend on
+    // which registry that is. This registry can't be read back, hence no gauge check here.
+    @Test
+    @Timeout(6)
+    void excessInflightConnectRetryAfterFollowsLatencyUnderExportRegistry(@TempDir Path tempDir) throws Exception {
+        int latencySeconds = 2;
+        var registry = OpenTelemetryMeterRegistry.builder(OpenTelemetry.noop()).build();
+        connectInExcessOfInflightLimit(tempDir, latencySeconds, registry, response ->
+                assertRetryAfterWithinJitteredRange(response, latencySeconds, ConnectionRequest.MIN_ADMISSION_HOLD_DOWN_JITTER_FRACTION));
+    }
+
+    // Completes one connect that takes latencySeconds, then holds a second one in flight and
+    // makes a third, which is refused with a 503. whileInFlight runs on that 503 before the
+    // second connect is let go.
+    private void connectInExcessOfInflightLimit(Path tempDir, int latencySeconds, MeterRegistry meterRegistry,
+                                                Consumer<HttpResponse<String>> whileInFlight) throws Exception {
+        var mLogger = logger.with("method", "connectInExcessOfInflightLimit");
+        int maxInFlightConnects = 1;
         var config = new Configuration();
         config.setMaxInFlightConnects(maxInFlightConnects);
 
         AsyncConnecting asyncConnecting = null;
         var unblockAppConnectImpl = new CountDownLatch(1);
         try {
-            wsgwTestContext.setUp(tempDir, config);
+            wsgwTestContext.setUp(tempDir, config, meterRegistry);
 
             // Generate some latency metrics
             wsgwTestContext.fakeAppConfig.setConnectProcessingImpl(() -> {
@@ -212,9 +239,7 @@ public class ConnectIT {
             HttpResponse<String> response = rawConnect();
             assertThat(response.statusCode()).isEqualTo(503);
             assertThat(response.headers().firstValue("Retry-After").isPresent()).isTrue();
-            assertRetryAfterWithinJitteredRange(response, latencySeconds, ConnectionRequest.MIN_ADMISSION_HOLD_DOWN_JITTER_FRACTION);
-
-            assertThat(wsgwTestContext.meters.inflightConnects()).isEqualTo(1);
+            whileInFlight.accept(response);
         } finally {
             unblockAppConnectImpl.countDown();
             if (asyncConnecting != null) {

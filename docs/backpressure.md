@@ -460,9 +460,7 @@ quantile of `wsgw.connect.latency` (§2.4.2), the time it currently takes the ap
 to acknowledge a connect. That is the timescale on which an in-flight slot
 frees, so it is the right order of magnitude — but it is a prediction about the
 near future, where `connectPreemptHoldDown`'s remainder is a fact about an
-interval already fixed. (Not in effect today: a running gateway always uses
-`defaultAdmissionHoldDown` instead, see §5.3.) Two consequences worth stating
-plainly:
+interval already fixed. Two consequences worth stating plainly:
 
 - The estimate is only as good as its evidence. Before any connect has completed
   the timer is empty and there is no estimate at all, which is what
@@ -906,15 +904,15 @@ Handled by the `ConnectionRequest` filter (`registerWithApp`).
   A 401 from the app is answered with 401 and a `WWW-Authenticate` header set by the
   gateway; every other answer but 204 becomes a **502**, including a 429 or 503, whose
   `Retry-After` is lost.
-- **`maxInFlightConnects` + 503 + `Retry-After`** — `[partial]`: the latency-based
-  `Retry-After` works only in the tests (see `wsgw.connect.latency` below).
+- **`maxInFlightConnects` + 503 + `Retry-After`** — `[implemented]`.
   `ConnectionRequest` reads `maxInflightConnections` (from `Configuration.getMaxInFlightConnects()`,
   default 10 000) and answers **503** (`"Too many connect requests in-flight"` —
   distinct from the breaker's `"Too many connect requests"`, so the two 503s are
   tellable apart in a log) when the in-flight count exceeds it.
   `ConnectionRequest.jitteredAdmissionHoldDown` sizes the `Retry-After`:
   `connectLatencyTailSeconds()` reads the `ADMISSION_QUANTILE` (0.9) value out of
-  `wsgw.connect.latency`'s `takeSnapshot().percentileValues()`, falls back to
+  the estimating timer's `takeSnapshot().percentileValues()` (see
+  `wsgw.connect.latency` below), falls back to
   `Configuration.getDefaultAdmissionHoldDown()` (10s) when that comes back 0, and
   scales the result by a random fraction in `[MIN_ADMISSION_HOLD_DOWN_JITTER_FRACTION, 1.0]`.
   One constant, `ADMISSION_QUANTILE`, binds the quantile the timer is *built* to
@@ -961,24 +959,30 @@ Handled by the `ConnectionRequest` filter (`registerWithApp`).
   instant the gate reopens (which would just re-trip the threshold). Both feeds
   are one increment per failed establishment — see §5.1 for why the registration
   side counts the flagging rather than the `ConnectionGone` throws.
-- **`wsgw.connect.latency`** — `[partial]`. A Micrometer `Timer` in
-  `ConnectionRequest`, same tags, built with `publishPercentiles(ADMISSION_QUANTILE)`
-  so the 0.9 value can be read back in-process for the admission `Retry-After`
-  above. Recorded around the `registerWithApp` call on both the success path and
-  the `HttpTimeoutException` path, so the slow tail is in the distribution rather
-  than excluded from it; the 502 "app unreachable" path records nothing.
+- **`wsgw.connect.latency`** — `[implemented]`. A Micrometer `Timer` in
+  `ConnectionRequest`, same tags. Recorded around the `registerWithApp` call on
+  both the success path and the `HttpTimeoutException` path, so the slow tail is
+  in the distribution rather than excluded from it; the 502 "app unreachable"
+  path records nothing.
 
-  The timer is exported, but its percentile is not available in a running
-  gateway. `OpenTelemetryMeterRegistry`, as `Main` builds it, drops the
-  `publishPercentiles` setting: no `quantile` series is exported, and
-  `takeSnapshot().percentileValues()` comes back empty. `connectLatencyTailSeconds()`
-  therefore always returns 0, and the admission `Retry-After` is always sized
-  from `defaultAdmissionHoldDown`
-  ([issue](issues/admission-retry-after-ignores-latency.md)). `ConnectIT` does not
-  show this, because the tests pass `Wsgw` a `SimpleMeterRegistry`, which does track the percentile.
-  There the value is bucketed: Micrometer's default `percentilePrecision` gives
-  roughly a percent of relative error, which is why `ConnectIT` asserts the
-  derived `Retry-After` with a tolerance rather than exactly.
+  The admission `Retry-After` above does not read the exported timer. Every sample
+  is also recorded in a second timer, built with
+  `publishPercentiles(ADMISSION_QUANTILE)` in a `SimpleMeterRegistry` that
+  `ConnectionRequest` keeps to itself, and the 0.9 value is read back from that.
+  So the estimate does not depend on the registry the gateway exports through:
+  `OpenTelemetryMeterRegistry`, as `Main` builds it, drops `publishPercentiles`,
+  so its `takeSnapshot().percentileValues()` comes back empty
+  ([fixed issue](issues/fixed/admission-retry-after-ignores-latency.md)).
+  `ConnectIT` runs the admission 503 under both registries. This is the same
+  split as `CircuitBreaker`'s decision state, kept apart from the export meters.
+
+  The estimating timer's quantile covers a sliding window (Micrometer's default:
+  2 minutes, in 3 rotating buffers), so the estimate follows the app's current
+  latency, and once connects have stopped for that long it is empty again and
+  `defaultAdmissionHoldDown` applies. The value is also bucketed: Micrometer's
+  default `percentilePrecision` gives roughly a percent of relative error, which
+  is why `ConnectIT` asserts the derived `Retry-After` with a tolerance rather
+  than exactly.
 
 ### 5.4 RELAY
 
@@ -1122,13 +1126,13 @@ touch.
 | §2.3.2 metric `wsgw.send_lock.timeouts` | `WsConnection.sendMessage` → `wsgw.send_lock.timeouts` (`Counter`, same tags) | `[implemented]` | the same `tryLock` failure also increments the per-connection breaker |
 | §2.3.2 `sendLockTimeoutCountWindow` / `sendLockTimeoutsPreemptThreshold` / `sendLockTimeoutPreemptHoldDown` | per-connection `CircuitBreaker` from the `Supplier<CircuitBreaker>` built in `Wsgw.getWsConnections`, instantiated in `WsConnections.createWsConnection`; incremented and checked in `WsConnection` | `[implemented]` | breaker state is per connection and dies with it, so it is not exported anywhere (§5.2) |
 | §2.4.1 `maxInFlightConnects` + 503 signal | `ConnectionRequest.doFilter` (`inFlights > maxInflightConnections` → 503) | `[implemented]` | |
-| §2.4.1 `defaultAdmissionHoldDown` + jittered admission `Retry-After` | `ConnectionRequest.jitteredAdmissionHoldDown` / `connectLatencyTailSeconds`; value from `Configuration.getDefaultAdmissionHoldDown()` (10s) | `[partial]` | in a running gateway the quantile always reads back empty, so `defaultAdmissionHoldDown` is always used ([issue](issues/admission-retry-after-ignores-latency.md), §5.3). As designed: random fraction in `[0.5, 1.0]` of the `ADMISSION_QUANTILE` connect latency, rounded once and floored at 1s; drawn from `ThreadLocalRandom` inline rather than an injected `DoubleSupplier`, since unlike `CircuitBreaker` this is a single call site with no unit-test level (§5.3). The estimate is service time, not queue wait — see §2.4.1 for what that does not cover |
+| §2.4.1 `defaultAdmissionHoldDown` + jittered admission `Retry-After` | `ConnectionRequest.jitteredAdmissionHoldDown` / `connectLatencyTailSeconds`; value from `Configuration.getDefaultAdmissionHoldDown()` (10s) | `[implemented]` | random fraction in `[0.5, 1.0]` of the `ADMISSION_QUANTILE` connect latency, rounded once and floored at 1s; drawn from `ThreadLocalRandom` inline rather than an injected `DoubleSupplier`, since unlike `CircuitBreaker` this is a single call site with no unit-test level (§5.3). The estimate is service time, not queue wait — see §2.4.1 for what that does not cover |
 | §2.4.1 `connectFailureCountWindow` / `connectFailurePreemptThreshold` / `connectPreemptHoldDown` | `CircuitBreaker` (windowed count as decision state, separate from the export meters); constructed in `Wsgw` from `Configuration.getConnectFailureCountWindow()` / `getConnectFailurePreemptThreshold()` / `getConnectPreemptHoldDown()`; checked and incremented from `ConnectionRequest.doFilter` and `WsConnections.onRegistrationTimeout` | `[implemented]` | |
 | §2.4.1 `Retry-After` = jittered remainder | `CircuitBreaker.jitteredRemaining()`; read by `ConnectionRequest.doFilter` when answering 503 | `[implemented]` | random fraction in `[0.5, 1.0]` of `CircuitBreaker.remaining()`, via an injectable `DoubleSupplier` (mirrors the `Clock` injection already used for the window/hold-down math). Sizes the *breaker's* 503 only — the admission 503 has its own estimate, two rows above |
 | §2.4.2 `connectWaitTimeout` + 504 signal | `ConnectionRequest`: `connectWaitTimeout` from `Configuration.getConnectWaitTimeout()` (default 10s); passed as request timeout to `Request.send`; `HttpTimeoutException` → 504 | `[implemented]` | |
 | §2.4.2 metric `wsgw.connect.inflight` | `ConnectionRequest` → `Gauge` over `AtomicInteger` (`flow=connect`/`site=gw_to_app`) | `[implemented]` | |
 | §2.4.2 metric `wsgw.connect.timeouts` (tag `phase`) | `ConnectionRequest` → one `Counter` per `TimeoutPhase` (otherwise the same tags); incremented on `HttpTimeoutException` | `[implemented]` | also feeds `CircuitBreaker`, the preempt threshold's decision state; covered by `ConnectIT.timeoutsOnAppWith504` and `ConnectPhaseTimeoutTest` |
-| §2.4.2 metric `wsgw.connect.latency` | `ConnectionRequest.doFilter` → `Timer` with `publishPercentiles(ADMISSION_QUANTILE)` (same tags); recorded around `registerWithApp` on both the success and the `HttpTimeoutException` path | `[partial]` | exported, but without its percentile: `OpenTelemetryMeterRegistry` drops it, so the admission `Retry-After` cannot read it back and always falls back to `defaultAdmissionHoldDown` (§5.3) |
+| §2.4.2 metric `wsgw.connect.latency` | `ConnectionRequest.doFilter` → `Timer` (same tags); recorded around `registerWithApp` on both the success and the `HttpTimeoutException` path | `[implemented]` | each sample is also recorded in a private `Timer` with `publishPercentiles(ADMISSION_QUANTILE)`, which the admission `Retry-After` reads, so the estimate does not depend on the export registry (§5.3) |
 | §2.5.1 `appwardDispatcherQueueSize` | `Configuration` (`WSGW_APPWARD_DISPATCHER_QUEUE_SIZE`, 20) → `Dispatcher` queue | `[implemented]` | |
 | §2.5.1 metric connections by relay buffer fill | `Relays.createMeters` → four `wsgw.relay.buffer.connections` `Gauge`s (`flow=relay`/`site=client_to_gw`/`fill=empty\|low\|high\|full`), each over `Relay::queueSize` | `[implemented]` | covered by `RelayIT.assertBandsEventually` |
 | §2.5.1 relay enqueue timeout, stop-reading and drop | `Dispatcher.accept` (`queue.offer` with the timeout, result as `EnqueueStatus`); value from `Configuration.getRelayEnqueueTimeout()` | `[implemented]` | settable field, default 40s (covers the 31s worst-case stall at default retry knobs, §2.5.2) |

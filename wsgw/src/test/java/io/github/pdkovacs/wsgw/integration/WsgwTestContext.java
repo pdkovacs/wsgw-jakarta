@@ -114,7 +114,7 @@ public class WsgwTestContext {
     WsTestClients wsTestClients;
     Meters meters;
 
-    private final MeterRegistry meterRegistry = new SimpleMeterRegistry();
+    private MeterRegistry meterRegistry = new SimpleMeterRegistry();
 
     private Wsgw wsgw;
     private String wsgwServerName;
@@ -143,6 +143,13 @@ public class WsgwTestContext {
         setUp(tempDir, wsgwConfig, DEFAULT_PUSH_REQUEST_TIMEOUT);
     }
 
+    // For a registry other than the default SimpleMeterRegistry. Not every registry can be read
+    // back, so `meters` may not work with the one given.
+    void setUp(Path tempDir, Configuration wsgwConfig, MeterRegistry meterRegistry) throws Exception {
+        this.meterRegistry = meterRegistry;
+        setUp(tempDir, wsgwConfig);
+    }
+
 
     void setUp(Path tempDir) throws Exception {
         var config = new Configuration();
@@ -155,6 +162,7 @@ public class WsgwTestContext {
         logger.debug("Tearing down WsgwTestContext");
         wsTestClients.close();
         wsgw.stop();
+        meterRegistry.close();
         fakeApp.stop();
         httpClient.close();
     }

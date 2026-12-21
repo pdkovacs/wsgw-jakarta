@@ -11,6 +11,7 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpFilter;
@@ -34,15 +35,15 @@ public class ConnectionRequest extends HttpFilter {
 
     /**
      * The connect-latency quantile the admission 503's {@code Retry-After} is derived from.
-     * The timer must be built to track it ({@code publishPercentiles}) for it to be readable
-     * back, so the two uses are bound to this one constant.
+     * The estimating timer must be built to track it ({@code publishPercentiles}) for it to be
+     * readable back, so the two uses are bound to this one constant.
      */
     private static final double ADMISSION_QUANTILE = 0.9;
 
     private static final CtxLogger logger = CtxLogger.of(ConnectionRequest.class);
 
     private record Meters(Map<TimeoutPhase, Counter> connectTimeouts, AtomicInteger inFlightConnects,
-                          Timer connectLatency) {
+                          Timer connectLatency, Timer connectLatencyEstimate) {
         static Meters create(MeterRegistry registry) {
             // Both meters observe the CONNECT flow's outbound hop (gw_to_app): how long the
             // app takes to acknowledge, and how many acknowledgements are outstanding. The
@@ -68,10 +69,22 @@ public class ConnectionRequest extends HttpFilter {
             Timer connectLatency = Timer.builder("wsgw.connect.latency")
                     .tag("flow", "connect")
                     .tag("site", "gw_to_app")
-                    .publishPercentiles(ADMISSION_QUANTILE)
                     .register(registry);
 
-            return new Meters(connectTimeouts, inFlightConnects, connectLatency);
+            // The same samples again, for the admission Retry-After to read the quantile back
+            // from. Not every registry keeps it readable (OpenTelemetryMeterRegistry, which Main
+            // exports through, drops publishPercentiles), so this one is kept apart from the
+            // export, in a registry of its own.
+            Timer connectLatencyEstimate = Timer.builder("wsgw.connect.latency.estimate")
+                    .publishPercentiles(ADMISSION_QUANTILE)
+                    .register(new SimpleMeterRegistry());
+
+            return new Meters(connectTimeouts, inFlightConnects, connectLatency, connectLatencyEstimate);
+        }
+
+        void recordConnectLatency(Duration latency) {
+            connectLatency.record(latency);
+            connectLatencyEstimate.record(latency);
         }
     }
 
@@ -133,12 +146,12 @@ public class ConnectionRequest extends HttpFilter {
             }
             start = System.nanoTime();
             appStatus = registerWithApp(reqHeaders, connectionId); // blocking; cheap on a virtual thread
-            meters.connectLatency.record(Duration.ofNanos(System.nanoTime() - start));
+            meters.recordConnectLatency(Duration.ofNanos(System.nanoTime() - start));
         } catch (HttpTimeoutException timeoutException) {
             // A connect-phase expiry (HttpConnectTimeoutException, a subclass) is a timeout like
             // any other: it burned the whole wait. The phase tag keeps the two tellable apart.
             meters.connectTimeouts().get(TimeoutPhase.of(timeoutException)).increment();
-            meters.connectLatency.record(Duration.ofNanos(System.nanoTime() - start));
+            meters.recordConnectLatency(Duration.ofNanos(System.nanoTime() - start));
             circuitBreaker.increment();
             res.sendError(HttpServletResponse.SC_GATEWAY_TIMEOUT, "request timed out");
             return;
@@ -178,12 +191,14 @@ public class ConnectionRequest extends HttpFilter {
         return response.statusCode();
     }
 
-    // The ADMISSION_QUANTILE connect latency in seconds, or 0 when the timer holds no samples yet.
-    // 0 also means the quantile is not among those the timer was built to track. That would be
-    // a wiring error, not a runtime condition. Both read as "no evidence", which is what
-    // jitteredAdmissionHoldDown falls back to defaultAdmissionHoldDown on.
+    // The ADMISSION_QUANTILE connect latency in seconds, or 0 when the estimating timer holds no
+    // recent samples: the quantile covers a sliding window (Micrometer's default: 2 minutes, in
+    // 3 rotating buffers), so it empties again when connects stop. 0 also means the quantile is
+    // not among those the timer was built to track. That would be a wiring error, not a runtime
+    // condition. Both read as "no evidence", which is what jitteredAdmissionHoldDown falls back
+    // to defaultAdmissionHoldDown on.
     private double connectLatencyTailSeconds() {
-        for (var valueAtPercentile : meters.connectLatency().takeSnapshot().percentileValues()) {
+        for (var valueAtPercentile : meters.connectLatencyEstimate().takeSnapshot().percentileValues()) {
             if (valueAtPercentile.percentile() == ADMISSION_QUANTILE) {
                 return valueAtPercentile.value(TimeUnit.SECONDS);
             }

@@ -1,11 +1,11 @@
 # The admission 503's `Retry-After` ignores the measured connect latency
 
-Found on 2026-12-20, while [updating `backpressure.md`](../drafts/backpressure-stale-export-status.md). Present since
-`691843a` (2026-10-16), which switched `Main` to `OpenTelemetryMeterRegistry`. Open.
+Found on 2026-12-20, while [updating `backpressure.md`](../../drafts/backpressure-stale-export-status.md). Present since
+`691843a` (2026-10-16), which switched `Main` to `OpenTelemetryMeterRegistry`. Fixed.
 
 ## The problem
 When more than `maxInFlightConnects` connects are in flight, the gateway answers **503**. Its `Retry-After` should be
-the 0.9 quantile of `wsgw.connect.latency`, jittered ([backpressure.md](../backpressure.md) §2.4.1). In a running
+the 0.9 quantile of `wsgw.connect.latency`, jittered ([backpressure.md](../../backpressure.md) §2.4.1). In a running
 gateway it is always `defaultAdmissionHoldDown` instead, jittered: 5-10 seconds with the default of 10.
 
 `defaultAdmissionHoldDown` is meant only for the time before the first connect has completed.
