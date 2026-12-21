@@ -20,6 +20,8 @@ public final class EmbeddedTomcat {
         tomcat.setBaseDir(baseDir.toAbsolutePath().toString());
         tomcat.setPort(port);
         tomcat.getConnector().setProperty("useVirtualThreads", "true"); // ← keeps the VT-blocking model
+        // Fail the start when the port can't be bound: Tomcat's default only logs it
+        tomcat.getConnector().setThrowOnFailure(true);
         // Tomcat's default (100) closes each HTTP connection after its 100th request, leaving a
         // TIME_WAIT socket behind per close: thousands under sustained load
         tomcat.getConnector().setProperty("maxKeepAliveRequests", "-1");

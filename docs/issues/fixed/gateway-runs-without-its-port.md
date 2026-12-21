@@ -1,6 +1,6 @@
 # The gateway keeps running when it can't open its port
 
-Found on 2026-12-20, while testing the shutdown with a port that was already taken. Open; the fix is clear.
+Found on 2026-12-20, while testing the shutdown with a port that was already taken. Fixed.
 
 ## The problem
 If its port is taken, the gateway logs an error from Tomcat, but then carries on as if it had started:

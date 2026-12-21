@@ -54,6 +54,9 @@ public class Wsgw {
         tomcat.setBaseDir(configuration.getBaseDir().toAbsolutePath().toString());
         tomcat.setPort(configuration.getServerPort());
         tomcat.getConnector().setProperty("useVirtualThreads", "true"); // ← keeps the VT-blocking model
+        // Fail the start when the port can't be bound. Tomcat's default only logs it, and the gateway would run on
+        // without accepting anything.
+        tomcat.getConnector().setThrowOnFailure(true);
         // Keep HTTP connections open for any number of requests. Tomcat's default (100) closes each one after
         // its 100th request, leaving a TIME_WAIT socket behind per close: thousands under sustained push load.
         tomcat.getConnector().setProperty("maxKeepAliveRequests", "-1");
@@ -112,7 +115,17 @@ public class Wsgw {
             }
         }, null);
 
-        tomcat.start();
+        try {
+            tomcat.start();
+        } catch (Exception e) {
+            // Release what this method created, so that a failed start leaves nothing to the caller
+            try {
+                stop();
+            } catch (RuntimeException stopFailure) {
+                e.addSuppressed(stopFailure);
+            }
+            throw e;
+        }
         return tomcat.getConnector().getLocalPort();
     }
 
