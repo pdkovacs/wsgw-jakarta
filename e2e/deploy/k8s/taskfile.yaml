@@ -21,6 +21,8 @@ vars:
   NAMESPACE: '{{.NAMESPACE | default "wsgw-jakarta"}}'
   # in-memory | valkey | dynamodb
   CONNECTION_TRACKING: '{{.CONNECTION_TRACKING | default "valkey"}}'
+  # More than one needs a tracking backend the instances share: in-memory refuses it
+  APP_INSTANCES: '{{.APP_INSTANCES | default "3"}}'
   # Empty for in-memory, which the app refuses a URL for
   CONNECTION_TRACKING_URL: >-
     {{if .CONNECTION_TRACKING_URL}}{{.CONNECTION_TRACKING_URL}}{{else if eq (.CONNECTION_TRACKING | default "valkey") "valkey"}}redis://valkey:6379{{else if eq .CONNECTION_TRACKING "dynamodb"}}http://dynamodb-local:8000{{end}}
@@ -83,8 +85,12 @@ tasks:
         kubectl -n {{.NAMESPACE}} create secret generic wsgw-e2e-app-users "--from-literal=PASSWORD_CREDENTIALS=$pwcreds"
 
   app:
-    desc: Build the e2e app's image and (re)deploy it into the {{.NAMESPACE}} namespace
+    desc: Build the e2e app's image and (re)deploy it, {{.APP_INSTANCES}} instances, into the {{.NAMESPACE}} namespace
     deps: [namespace, userdb]
+    preconditions:
+      # Each instance would track only the connections it was told about, and push to no one else
+      - sh: '[ "{{.CONNECTION_TRACKING}}" != in-memory ] || [ "{{.APP_INSTANCES}}" -eq 1 ]'
+        msg: "CONNECTION_TRACKING=in-memory works with one app instance only: set APP_INSTANCES=1, or use valkey or dynamodb"
     cmds:
       - task: app:image
       # The tracking backend first: the app doesn't start without a reachable Valkey
@@ -97,9 +103,25 @@ tasks:
           --from-literal=CONNECTION_TRACKING_URL={{.CONNECTION_TRACKING_URL}}
           --dry-run=client -o yaml | kubectl -n {{.NAMESPACE}} apply -f -
       - kubectl -n {{.NAMESPACE}} apply -f ./app/e2e-app.yaml
+      # The manifest leaves replicas out, so that applying it doesn't reset the count
+      - kubectl -n {{.NAMESPACE}} scale deployment/wsgw-e2e-app --replicas={{.APP_INSTANCES}}
       # The tag is the same on every build: restart so the pods pick up the new image
       - kubectl -n {{.NAMESPACE}} rollout restart deployment/wsgw-e2e-app
       - kubectl -n {{.NAMESPACE}} rollout status deployment/wsgw-e2e-app --timeout=120s
+      # After the instances' headless service: Envoy's service then takes over the name wsgw-e2e-app
+      - task: app-proxy
+
+  app-proxy:
+    desc: (Re)deploy Envoy, which balances the requests over the e2e app's instances, into the {{.NAMESPACE}} namespace
+    deps: [namespace]
+    cmds:
+      - kubectl -n {{.NAMESPACE}} create configmap wsgw-e2e-app-proxy-config
+          --from-file=envoy.yaml=./app/envoy.yaml
+          --dry-run=client -o yaml | kubectl -n {{.NAMESPACE}} apply -f -
+      - kubectl -n {{.NAMESPACE}} apply -f ./app/app-proxy.yaml
+      # Envoy reads its config only at start: restart so a change to it takes effect
+      - kubectl -n {{.NAMESPACE}} rollout restart deployment/wsgw-e2e-app-proxy
+      - kubectl -n {{.NAMESPACE}} rollout status deployment/wsgw-e2e-app-proxy --timeout=120s
 
   driver:
     desc: Build the e2e driver's image and (re)deploy it into the {{.NAMESPACE}} namespace
