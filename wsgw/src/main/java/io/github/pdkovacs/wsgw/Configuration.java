@@ -65,7 +65,7 @@ public class Configuration {
     // --- flow=relay, site=client_to_gw (docs/backpressure.md §2.5.1) ---
     // -----------------------------------------------------------------------------
 
-    private int appwardDispatcherQueueSize = 20;
+    private int appwardDispatcherQueueSize = 1024;
 
     private Duration relayEnqueueTimeout = Duration.ofSeconds(40);
 

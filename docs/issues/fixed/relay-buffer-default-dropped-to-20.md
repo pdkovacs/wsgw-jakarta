@@ -1,11 +1,11 @@
 # The default relay buffer size dropped from 1024 to 20
 
-Found on 2026-12-20, while bringing the docs in line with the code. Present since `66637fc` (2026-10-16). Open: needs a
-decision on which default is right.
+Found on 2026-12-20, while bringing the docs in line with the code. Present since `66637fc` (2026-10-16). Fixed: back
+to 1024.
 
 ## The problem
 `appwardDispatcherQueueSize` limits how many client frames the gateway buffers per connection while the app is busy
-([backpressure.md](../backpressure.md) §2.5.1). Unless `WSGW_APPWARD_DISPATCHER_QUEUE_SIZE` is set, a running gateway
+([backpressure.md](../../backpressure.md) §2.5.1). Unless `WSGW_APPWARD_DISPATCHER_QUEUE_SIZE` is set, a running gateway
 now buffers 20 frames per connection. Until `66637fc` it buffered 1024.
 
 ## Cause

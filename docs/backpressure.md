@@ -990,7 +990,11 @@ Handled per connection by `Relay` / `Dispatcher` (a single virtual thread
 draining a bounded `LinkedBlockingQueue`), created via `Relays`.
 
 - **Bounded buffer** — `[implemented]`. `appwardDispatcherQueueSize`
-  (`WSGW_APPWARD_DISPATCHER_QUEUE_SIZE`, default 20) bounds the queue.
+  (`WSGW_APPWARD_DISPATCHER_QUEUE_SIZE`, default 1024) bounds the queue.
+  1024 was the gateway's default from the start; `66637fc` lowered it to 20 by
+  accident ([fixed issue](issues/fixed/relay-buffer-default-dropped-to-20.md)).
+  No measurement backs either value. A high bound costs memory only while frames
+  are actually waiting: a `LinkedBlockingQueue` allocates nothing in advance.
 - **Connections by relay buffer fill** — `[implemented]`. `Relays.createMeters`
   registers four `wsgw.relay.buffer.connections` gauges (`flow=relay`,
   `site=client_to_gw`, `fill=empty|low|high|full`), each counting relays whose
@@ -1133,7 +1137,7 @@ touch.
 | §2.4.2 metric `wsgw.connect.inflight` | `ConnectionRequest` → `Gauge` over `AtomicInteger` (`flow=connect`/`site=gw_to_app`) | `[implemented]` | |
 | §2.4.2 metric `wsgw.connect.timeouts` (tag `phase`) | `ConnectionRequest` → one `Counter` per `TimeoutPhase` (otherwise the same tags); incremented on `HttpTimeoutException` | `[implemented]` | also feeds `CircuitBreaker`, the preempt threshold's decision state; covered by `ConnectIT.timeoutsOnAppWith504` and `ConnectPhaseTimeoutTest` |
 | §2.4.2 metric `wsgw.connect.latency` | `ConnectionRequest.doFilter` → `Timer` (same tags); recorded around `registerWithApp` on both the success and the `HttpTimeoutException` path | `[implemented]` | each sample is also recorded in a private `Timer` with `publishPercentiles(ADMISSION_QUANTILE)`, which the admission `Retry-After` reads, so the estimate does not depend on the export registry (§5.3) |
-| §2.5.1 `appwardDispatcherQueueSize` | `Configuration` (`WSGW_APPWARD_DISPATCHER_QUEUE_SIZE`, 20) → `Dispatcher` queue | `[implemented]` | |
+| §2.5.1 `appwardDispatcherQueueSize` | `Configuration` (`WSGW_APPWARD_DISPATCHER_QUEUE_SIZE`, 1024) → `Dispatcher` queue | `[implemented]` | |
 | §2.5.1 metric connections by relay buffer fill | `Relays.createMeters` → four `wsgw.relay.buffer.connections` `Gauge`s (`flow=relay`/`site=client_to_gw`/`fill=empty\|low\|high\|full`), each over `Relay::queueSize` | `[implemented]` | covered by `RelayIT.assertBandsEventually` |
 | §2.5.1 relay enqueue timeout, stop-reading and drop | `Dispatcher.accept` (`queue.offer` with the timeout, result as `EnqueueStatus`); value from `Configuration.getRelayEnqueueTimeout()` | `[implemented]` | settable field, default 40s (covers the 31s worst-case stall at default retry knobs, §2.5.2) |
 | §2.5.1 metrics `wsgw.relay.enqueue.wait` / `wsgw.relay.enqueue.drops` | `Relays.createMeters` → `Timer` / `Counter` (`flow=relay`/`site=client_to_gw`); recorded in `Relay.dispatcherAccept` | `[implemented]` | covered by `RelayIT.dropsFramesOnRelayEnqueueTimeout` |

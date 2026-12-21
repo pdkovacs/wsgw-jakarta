@@ -88,7 +88,7 @@ Configuration is via environment variables, read at startup:
 |---|---|---|
 | `WSGW_APP_BASE_URL` | — | Base URL of the backend (e.g. `http://app:8080`). **Required.** |
 | `WSGW_MAX_PUSH_BYTES` | `262144` | Largest message accepted from the backend, in bytes (default 256 KB). |
-| `WSGW_APPWARD_DISPATCHER_QUEUE_SIZE` | `20` | Per-connection buffer bound for frames relayed to the backend. |
+| `WSGW_APPWARD_DISPATCHER_QUEUE_SIZE` | `1024` | Per-connection buffer bound for frames relayed to the backend. |
 
 ## Backpressure
 
