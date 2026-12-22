@@ -1,6 +1,7 @@
 # The gateway warns about every disconnect notification of the e2e app
 
-Found on 2026-12-20 in the gateway's log, after the load tests. Open: needs a decision on which side to change.
+Found on 2026-12-20 in the gateway's log, after the load tests. Fixed with
+[accept any 2xx from the app](accept-any-2xx-from-the-app.md), the recommended option below.
 
 ## The problem
 After each load test, the gateway logs one warning per user:
@@ -10,7 +11,7 @@ WARN  app accepted relayed request with unexpected status (expected 200)   statu
 ```
 
 ## Cause
-The contract in the [README](../../README.md#expected-from-the-backend) asks the backend for different statuses:
+The contract in the [README](../../../README.md#expected-from-the-backend) asks the backend for different statuses:
 
 | Request from the gateway | Success, by the contract | Our e2e app answers |
 |---|---|---|

@@ -18,32 +18,31 @@ horizontally without the operational weight of a heavyweight gateway.
 Client                  wsgw                              Backend
   |                      |                                   |
   |--- GET /connect ---->|--- GET /ws/connect/{id} -------->|
-  |                      |<------------ 204 -----------------|
+  |                      |<------------ 2xx -----------------|
   |<-- 101 handshake ----|                                   |
   |                      |                                   |
   |---- WS frame ------->|--- POST /ws/message/{id} ------->|
-  |                      |<------------ 200 -----------------|
+  |                      |<------------ 2xx -----------------|
   |                      |                                   |
   |                      |<-- POST /message/{id} ------------|
   |<--- WS frame --------|                                   |
   |                      |                                   |
   |--- WS close -------->|--- POST /ws/disconnected/{id} -->|
-  |                      |<------------ 200 -----------------|
+  |                      |<------------ 2xx -----------------|
 ```
 
 1. Client opens a WebSocket: `GET /connect`.
 2. wsgw generates a connection ID and forwards the request as a plain HTTP `GET`
    to the backend's `/ws/connect/{id}` for authentication.
-3. Backend returns `204` → wsgw upgrades the connection to a WebSocket.
+3. Backend returns any `2xx` → wsgw upgrades the connection to a WebSocket.
 4. **Client → backend:** wsgw relays each WS frame to `POST /ws/message/{id}`.
-   Backend returns `200`. Any other `2xx` is accepted with a warning in wsgw's log;
-   anything else counts as a failed delivery (error log, `wsgw.relay.failures`) and
-   the frame is not retried.
+   Backend returns any `2xx`; anything else counts as a failed delivery (error log,
+   `wsgw.relay.failures`) and the frame is not retried.
 5. **Backend → client:** backend `POST`s to wsgw's `/message/{id}`; wsgw delivers
    the body over the WebSocket.
 6. Either side closes → wsgw notifies the backend via
    `POST /ws/disconnected/{id}` (best-effort).
-   Backend returns `200`; the same rules as for messages apply to the answer.
+   Backend returns any `2xx`; the same rules as for messages apply to the answer.
 
 ## Endpoint reference
 
@@ -63,9 +62,9 @@ does no auth itself.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET`  | `/ws/connect/{connectionId}` | Authenticate a new connection. Return `204` to accept, `401` to reject. |
-| `POST` | `/ws/message/{connectionId}` | Receive a frame the client sent. Return `200`. The same frame can arrive more than once. |
-| `POST` | `/ws/disconnected/{connectionId}` | Disconnect notification (best-effort). Return `200`. The same notification can arrive more than once. |
+| `GET`  | `/ws/connect/{connectionId}` | Authenticate a new connection. Return any `2xx` to accept, `401` to reject. |
+| `POST` | `/ws/message/{connectionId}` | Receive a frame the client sent. Return any `2xx`. The same frame can arrive more than once. |
+| `POST` | `/ws/disconnected/{connectionId}` | Disconnect notification (best-effort). Return any `2xx`. The same notification can arrive more than once. |
 
 wsgw re-sends a frame or a disconnect notification when the backend's answer is late, even
 though the backend may already have processed it. Handling either of them twice must do no harm;

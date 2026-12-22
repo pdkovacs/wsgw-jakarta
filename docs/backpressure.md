@@ -481,7 +481,7 @@ interval already fixed. Two consequences worth stating plainly:
 | `wsgw.connect.inflight` exceeds `maxInFlightConnects` | **503** + `Retry-After` = jittered `0.9` quantile of `wsgw.connect.latency`, or jittered `defaultAdmissionHoldDown` when that timer is empty |
 | App unreachable (not backpressure) | **502 Bad Gateway** |
 | App declined the connect with 401 | **401**, with the gateway's own `WWW-Authenticate` header |
-| App answered the connect with anything else but 204 | **502 Bad Gateway**; the app's own status and headers are not passed on |
+| App answered the connect with anything else but a 2xx | **502 Bad Gateway**; the app's own status and headers are not passed on |
 
 #### 2.4.2 Outbound hop `gw_to_app` — where the congestion is
 
@@ -563,7 +563,7 @@ flowchart TD
         C0 -->|"still waiting when\nit expires"| KnobTimeout{{"connectWaitTimeout"}}
         KnobTimeout --> MetricTimeoutCount["wsgw.connect.timeouts\n(metric)"]
         C0 -->|"app responds in time\nwith 401"| AppDeclined["app declines"]
-        C0 -->|"app responds in time with\nneither 204 nor 401"| AppUnexpected["unexpected answer\n(not interpreted)"]
+        C0 -->|"app responds in time with\nneither a 2xx nor 401"| AppUnexpected["unexpected answer\n(not interpreted)"]
         AppUnreachable["app unreachable\n(not backpressure)"]
     end
 
@@ -682,9 +682,8 @@ other expiry. A relay that failed at once (connection refused, reset and the lik
 is not recorded — that is a reachability problem, not a latency. Such a relay is
 not retried: the message is dropped, and none of the retry counters moves.
 
-**What the gateway makes of the app's answer.** Any 2xx answer is a delivery;
-200 is the documented one, and another 2xx is delivered with a warning in the
-log. A non-2xx answer is a failed delivery: logged as an error, counted in
+**What the gateway makes of the app's answer.** Any 2xx answer is a delivery.
+A non-2xx answer is a failed delivery: logged as an error, counted in
 `wsgw.relay.failures`, not timed in `wsgw.relay.latency`, and not retried. The
 gateway does not yet distinguish among non-2xx answers — a 429, 503 or 504 from
 the app is treated like any other refusal, and `Retry-After` is not read.
@@ -902,7 +901,7 @@ Handled by the `ConnectionRequest` filter (`registerWithApp`).
   connection to the app is still being established. Any other failure to reach the
   app maps to **502**.
   A 401 from the app is answered with 401 and a `WWW-Authenticate` header set by the
-  gateway; every other answer but 204 becomes a **502**, including a 429 or 503, whose
+  gateway; every other answer but a 2xx becomes a **502**, including a 429 or 503, whose
   `Retry-After` is lost.
 - **`maxInFlightConnects` + 503 + `Retry-After`** — `[implemented]`.
   `ConnectionRequest` reads `maxInflightConnections` (from `Configuration.getMaxInFlightConnects()`,

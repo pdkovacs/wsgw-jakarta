@@ -163,14 +163,15 @@ public class ConnectionRequest extends HttpFilter {
             meters.inFlightConnects.decrementAndGet();
         }
 
-        if (appStatus != HttpServletResponse.SC_NO_CONTENT) {
+        // Any 2xx accepts the connection, as in the Go wsgw.
+        if (appStatus < 200 || appStatus > 299) {
             if (appStatus == HttpServletResponse.SC_UNAUTHORIZED) {
                 res.setHeader("WWW-Authenticate", "Basic realm=\"wsgw\""); // same RFC-7235 dance
                 res.sendError(HttpServletResponse.SC_UNAUTHORIZED);
             } else {
                 res.sendError(HttpServletResponse.SC_BAD_GATEWAY);
             }
-            return; // client never sees a WS handshake — parity with Go wsgw
+            return; // the client never sees a WebSocket handshake
         }
 
         // Accepted: hand the id to the endpoint by injecting a header the
@@ -179,7 +180,7 @@ public class ConnectionRequest extends HttpFilter {
     }
 
     // Relays the client's connection request to the backend's /connect endpoint
-    // and returns the HTTP status the backend answered with. 204 means accepted.
+    // and returns the HTTP status the backend answered with. Any 2xx means accepted.
     // The response body is discarded -- only the status code matters here.
     private int registerWithApp(Map<String, List<String>> reqHeaders, String connectionId) throws Exception {
         var log = logger.with("connId", connectionId).with("appwardRequest", appwardRequest);

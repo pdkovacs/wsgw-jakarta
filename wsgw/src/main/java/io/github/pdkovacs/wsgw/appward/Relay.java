@@ -18,10 +18,6 @@ public class Relay {
 
     public record RetryContext(int maxRetries, Duration interval, RetryBudget budget) {}
 
-    // The status the app is documented to answer a relayed message or a disconnect notification with
-    // (README, Endpoint reference). Any other 2xx is a delivery too, but worth a warning.
-    private static final int EXPECTED_STATUS = 200;
-
     record Meters(Timer enqueueWaitTime, Map<TimeoutPhase, Timer> relayLatency, Counter relayAttempts,
                   Counter relayRetries, Counter enqueueTimeoutDrops, Counter retryExhaustions,
                   Map<FailureReason, Counter> relayFailures) {
@@ -115,10 +111,6 @@ public class Relay {
                         meters.relayFailures.get(reason).increment();
                         log.with("status", status).error("app refused relayed request");
                         break;
-                    }
-                    if (status != EXPECTED_STATUS) {
-                        log.with("status", status).warn("app accepted relayed request with unexpected status (expected {})",
-                                EXPECTED_STATUS);
                     }
                     meters.relayLatency.get(TimeoutPhase.RESPONSE).record(Duration.ofNanos(System.nanoTime() - startTime));
                     log.debug("Request sent to app");

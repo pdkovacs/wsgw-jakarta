@@ -94,7 +94,7 @@ public class FromWsgwFilters {
             connectionEndpointRegistrar.put(connectionId, new WsgwEndpoint(connectionId));
             logger.debug("endpoint mapped to {}", connectionId);
 
-            res.setStatus(HttpServletResponse.SC_NO_CONTENT);
+            res.setStatus(fakeAppConfig.getConnectResponseStatus());
         }
     }
 

@@ -63,6 +63,18 @@ public class ConnectIT {
                 "/some-unrelated-rest-endpoint", wsgwTestContext.fakeAppConfig.getApiKey());
     }
 
+    // The app may accept with any 2xx, not only the 204 the fake app answers by default.
+    @Test
+    void connectSucceedsWhenAppAccepts200(@TempDir Path tempDir) throws Exception {
+        wsgwTestContext.setUp(tempDir);
+        wsgwTestContext.fakeAppConfig.setConnectResponseStatus(HttpServletResponse.SC_OK);
+
+        String connId = this.wsgwTestContext.connectionIdGeneratorMock.roll();
+        var wsTestClient = wsgwTestContext.wsTestClients.connect(wsgwTestContext.getWsgwServerName(),
+                wsgwTestContext.fakeAppConfig.getApiKey());
+        assertThat(wsTestClient.connectionId()).isEqualTo(connId);
+    }
+
     private void assertFailureBeforeUpgrade(String assertionContext, int expectedHttpStatusCode, String wsgwPath,
                                             String[] apiKey) {
         HttpResponse<String> response = rawConnect(apiKey);
