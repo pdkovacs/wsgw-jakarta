@@ -95,6 +95,7 @@ public class MessageRequest extends HttpFilter {
         try {
             log.debug("Pushing message to client");
             messagePusher.push(connectionId, readMessage(req));
+            res.setStatus(HttpServletResponse.SC_NO_CONTENT);
             log.debug("Message pushed to client");
         } catch (PushTooLarge pushTooLarge) {
             log.warn("Refused a push of more than {} bytes", maxPushBytes);

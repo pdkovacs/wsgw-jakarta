@@ -1073,8 +1073,8 @@ draining a bounded `LinkedBlockingQueue`), created via `Relays`.
   (`reason=4xx|5xx|other|unreachable`). `Relay.relayToApp` reads the status of the
   app's answer: a non-2xx increments the counter for its class, logs an error and
   ends the attempt without a latency sample; an `IOException` other than a timeout
-  (a relay that never got an answer) increments `unreachable`. A 2xx other than
-  200 logs a warning and is timed. The answer is observed, not acted on: `sent`
+  (a relay that never got an answer) increments `unreachable`. Any 2xx is a
+  delivery and is timed. The answer is observed, not acted on: `sent`
   still becomes true on any answer, and nothing is retried on a refusal. Covered
   by `RelayIT.Answers`, except for `reason=unreachable`.
 - **Relay timeout header** — `[planned]`. Nothing sets it; `Request.send` adds

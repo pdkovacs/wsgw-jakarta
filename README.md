@@ -51,8 +51,8 @@ Client                  wsgw                              Backend
 | Method | Path | Purpose |
 |---|---|---|
 | `GET`  | `/connect` | Client opens a WebSocket. |
-| `POST` | `/message/{connectionId}` | Backend delivers a message to a client. Returns **429** when the connection is under backpressure — see [docs/backpressure.md](docs/backpressure.md) — and **413** when the message is larger than `WSGW_MAX_PUSH_BYTES`. |
-| `POST` | `/disconnect/{connectionId}` | Backend forces a connection closed. |
+| `POST` | `/message/{connectionId}` | Backend delivers a message to a client. Returns **204** once delivered, **429** when the connection is under backpressure — see [docs/backpressure.md](docs/backpressure.md) — and **413** when the message is larger than `WSGW_MAX_PUSH_BYTES`. |
+| `POST` | `/disconnect/{connectionId}` | Backend forces a connection closed. Returns **204**, also for an unknown connection. |
 
 ### Expected from the backend
 

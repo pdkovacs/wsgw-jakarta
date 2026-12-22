@@ -1,7 +1,7 @@
 # The gateway answers a successful push with 200, the Go gateway with 204
 
 Found on 2026-12-21, while porting the backpressure handling to the Go gateway (`pdkovacs/wsgw`,
-`doc/issues/port-backpressure-from-jakarta.md`, decision 2). Open: decided, not done.
+`doc/issues/port-backpressure-from-jakarta.md`, decision 2). Fixed.
 
 ## The problem
 `POST /message/{connectionId}` answers **200** with an empty body when the push is delivered: `MessageRequest` sets no
@@ -15,7 +15,7 @@ The README doesn't say what a successful push answers.
 **204**, as in Go: there is nothing to return. The Go gateway's `POST /disconnect/{id}` answers 204 too, for the same
 reason; this gateway answers 200 there as well (`DisconnectRequest`).
 
-## Suggested fix
+## Fix
 - `MessageRequest.handlePush`: `res.setStatus(SC_NO_CONTENT)` once `messagePusher.push` returns.
 - `DisconnectRequest.doFilter`: the same, once `closeSession` returns, also for an unknown connection.
 - Tests that expect 200: `MessageIT` (line 127, and `WsTestClient.postFromApp`'s callers), `DisconnectIT` (line 106),

@@ -124,7 +124,7 @@ public class MessageIT {
                 wsgwTestContext.getWsgwServerName(), wsgwTestContext.fakeAppConfig.getApiKey());
         var inChunks = HttpRequest.BodyPublishers.ofInputStream(() -> new ByteArrayInputStream("árvíz".getBytes(UTF_8)));
 
-        assertThat(wsTestClient.postFromApp(inChunks, "text/plain")).isEqualTo(200);
+        assertThat(wsTestClient.postFromApp(inChunks, "text/plain")).isEqualTo(204);
 
         assertMessageToClient(wsTestClient, "árvíz");
     }

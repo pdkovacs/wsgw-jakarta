@@ -33,6 +33,7 @@ public class DisconnectRequest extends HttpFilter {
         var log = logger.with("connId", connectionId);
         try {
             sessionCloser.closeSession(connectionId);
+            res.setStatus(HttpServletResponse.SC_NO_CONTENT);
         } catch (Exception e) {
             log.warn("Failed to close client session", e);
             res.sendError(HttpServletResponse.SC_BAD_GATEWAY, "failed to reach application");

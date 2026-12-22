@@ -103,7 +103,7 @@ public class DisconnectIT {
         var response = wsgwTestContext.httpClient.send(request2, HttpResponse.BodyHandlers.discarding());
 
         assertThat(response).isNotNull();
-        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.statusCode()).isEqualTo(204);
 
         var nextMessage1 = wsTestClient1.messageInbox().take();
         logger.debug("nextMessage={}", nextMessage1);

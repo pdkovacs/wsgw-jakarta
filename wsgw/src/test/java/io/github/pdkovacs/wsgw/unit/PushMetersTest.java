@@ -68,8 +68,8 @@ public class PushMetersTest {
         assertThat(inFlight().count()).isEqualTo(pushes);
         assertThat(inFlight().totalAmount()).isEqualTo(1 + 2 + 3);
         assertThat(inFlight().max()).isEqualTo(3);
-        assertThat(duration("200").count()).isEqualTo(pushes);
-        assertThat(duration("200").totalTime(TimeUnit.MILLISECONDS)).isGreaterThanOrEqualTo(pushes * HOLD_MILLIS);
+        assertThat(duration("204").count()).isEqualTo(pushes);
+        assertThat(duration("204").totalTime(TimeUnit.MILLISECONDS)).isGreaterThanOrEqualTo(pushes * HOLD_MILLIS);
     }
 
     @Test
@@ -114,6 +114,10 @@ public class PushMetersTest {
             status.set(invocation.getArgument(0));
             return null;
         }).when(response).sendError(anyInt(), anyString());
+        doAnswer(invocation -> {
+            status.set(invocation.getArgument(0));
+            return null;
+        }).when(response).setStatus(anyInt());
 
         underTest.doFilter(request, response, mock(FilterChain.class));
     }
