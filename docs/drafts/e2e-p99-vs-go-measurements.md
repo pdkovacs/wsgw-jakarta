@@ -686,6 +686,11 @@ closest to the allocation. There were about 3,600 samples per process, so shares
 
 ## 15. Logging from a background thread: Java is faster than Go
 
+> **Note:** Go recorded traces in its rounds, Java didn't. Without them, both are equally fast at 256
+> users, and Java is 24% faster at 128, see [section 18](#18-without-traces-equal-at-256-users-java-24-faster-at-128).
+> Since Go writes its logs in the background, too, it is the faster one at 256 users, see
+> [section 20](#20-both-with-background-logging-go-20-faster-at-256-users-no-clear-difference-at-128).
+
 Two rounds on 2026-12-20, the same as with G1 in section 13, with two changes to the code:
 - The gateway and the app write their logs from a background thread (`33b079c`). This is the one expected to matter.
 - The gateway reads a message in one go, instead of line by line (`188b45d`, `31b6e1a`).
@@ -788,7 +793,8 @@ Into `/dev/null` instead of a pipe, the background thread gained Go 13% and Java
   virtual thread for every push.
 - **The pipe costs Go something too**: its gain from a background thread is twice as large through the pipe as into
   nothing, so goroutines wait for each other at stdout. Far less than Java did, though.
-- **Expected effect in the e2e test: a few percent at most.** At 19,400 pushes/s, the Go gateway uses about a tenth of
+- **Expected effect in the e2e test: a few percent at most** (wrong: it was 14-36%, see
+  [section 19](#19-why-go-was-slower-at-128-users-its-pushes-wait-for-stdout)). At 19,400 pushes/s, the Go gateway uses about a tenth of
   what its logging can manage, if it writes 4 lines per push as well (not counted). Java, at 24,000 pushes/s, used about
   a third of what its synchronous logging could manage.
 - Limits: the pushes do nothing but log, `cat` reads faster than the container runtime, and the laptop has 16 cores.
@@ -811,5 +817,396 @@ a background thread. The app has to stay at DEBUG, because the pushes per second
 | 256 | 2 | `78702ce1` | 22:21 | 49,238 | 2.05 | 23,968 | 1,024 | 1,024 | 512 |
 | 256 | 3 | `74a9186a` | 22:23 | 49,091 | 1.88 | 26,101 | 1,024 | 1,024 | 512 |
 | 256 | 4 | `89eb7ce6` | 22:25 | 47,985 | 1.83 | 26,191 | 1,024 | 1,024 | 507 |
+
+</details>
+
+## 17. Both versions again: Java's lead comes from Go's tracing
+
+Measured on 2026-12-24, both versions on the same day, because both had changed:
+- **Go** (`26b10c0`): the backpressure handling from this repo, larger connection pools, HTTP/1.1 only.
+- **Java** (`aa08f57`): small changes only, such as answering a push with 204.
+- **Both deployments** now have 3 app instances by default, behind Envoy. Pushes don't pass through Envoy. We measured with
+  1 instance, as before, and with 3.
+
+Everything else is as in section 16: one gateway, Valkey, debug logs, 4 sends at a time per message, 2 minutes between
+runs. All pods started cold. No run had errors, retries or overflows, and in all of them the driver counted as many
+deliveries as there were pushes in the app's log.
+
+### With each version's own settings, Java is faster
+
+Pushes per second, averages of the warm runs (Java at 128 users: runs 5-7; the others: without the first run):
+
+| | Go | Java | Java faster by |
+|---|---|---|---|
+| **1 app instance**, 128 users | 15,190 (16,936 without run 2) | 24,708 | 63% (46%) |
+| 256 users | 19,413 | 26,544 | 37% |
+| **3 app instances**, 128 users | 16,332 | 20,423 | 25% |
+| 256 users | 17,560 | 23,161 | 32% |
+
+- **Neither version got slower since the last rounds.** With 1 instance at 256 users, Go had 18,871 and Java 25,420.
+- **Go's run 2 at 128 users** was a third slower than the others, and used about 50% more CPU per push. Not explained.
+- **More app instances don't help**: everything shares the laptop's 16 cores, and those are the limit, see below.
+
+### The machine is the limit
+
+At 256 users, both versions keep 12-13 of the 16 cores busy while the pushes run. So the speed depends on how much CPU
+time each push costs on the whole machine, not only in our pods. With 1 app instance at 256 users:
+
+| | Go | Java |
+|---|---|---|
+| CPU time per push, app + gateway | 268 µs | 280 µs |
+| - gateway only | 105 µs | 101 µs |
+| CPU time per push, whole machine while the pushes run | 662 µs | 494 µs |
+| Memory, app + gateway | 316 MB | 2,078 MB |
+
+The app and the gateway cost about the same in both versions. The difference is in what runs around them.
+
+### Go's tracing makes the difference
+
+Only the Go version records trace spans, for every push, in the client, the app and the gateway. Its client also logs every
+message at debug level, while the Java driver logs almost nothing. Three more Go rounds, with 1 app instance and 256
+users, switched these off (`OTEL_TRACES_SAMPLER=always_off` in all three parts, `LOG_LEVEL=info` in the client only). They had
+3 runs each, 75 seconds apart:
+
+| | Pushes/s | CPU time per push, whole machine |
+|---|---|---|
+| Go as it is | 19,413 | 662 µs |
+| Client logs at info | 20,507 | 619 µs |
+| No traces | 27,841 | 428 µs |
+| No traces, client logs at info | 24,543 | 559 µs |
+| *Java, for comparison* | *26,544* | *494 µs* |
+
+- **Without traces, Go is about as fast as Java**: 24,500-27,800 pushes/s against 26,500.
+- **The client's logs matter little**, if at all.
+- **The last two Go rounds don't fit together**: with less to do, the last one should not be slower. So rounds can differ
+  by 10% or more for reasons we don't control, and differences of that size mean nothing here.
+
+### Conclusions
+
+- **At 256 users, neither version is measurably faster than the other on this laptop** (for 128, see section 18). With Go's traces on, the
+  app and the gateway use about the same CPU time per push in both versions. Without them, Go needs less: 218 µs against
+  Java's 280 µs, of which the gateway 92 µs against 101 µs.
+- **The "Java is faster than Go" of section 15 was at least partly a difference in the test setup**: Go's
+  older rounds recorded traces, too.
+- **Go needs much less memory** (about a sixth), and no warm-up. Java needs 3-5 runs to reach its speed, and more with
+  3 app instances, because each of them sees only a third of the pushes.
+- **For the next comparison**, switch off Go's traces, or add the same ones to Java. Done in section 18.
+- **To find the limit of one gateway**, the driver, the app and the monitoring would have to run on another machine.
+
+### How it was measured
+
+The script is now in the repo: `scripts/e2e-rounds/round.sh`. It handles several app instances, and records each pod's CPU
+time and memory. The memory is the peak without the page cache, added up over the pods. The CPU time per push in the pods
+covers the whole run, connecting included, until 5 s after the last push. The CPU time of the whole machine covers only the
+time from the first push to the last one, minus what the machine uses when idle. It is sampled once per second, so it is
+only roughly right for such short times.
+
+<details><summary>All runs</summary>
+
+"Still" is the share of the drain time in gaps of 10 ms or more, as in section 13. CPU (s) and memory (MB) are app + gateway.
+
+| Round | # | Run | Started | Pushes | Drain time (s) | Pushes/s | Still | CPU | Memory |
+|---|---|---|---|---|---|---|---|---|---|
+| Go, 1 app, 128 | 1 | `cadbce6a` | 10:21 | 12,039 | 0.70 | 17,195 | 1% | 2.1 + 1.4 | 121 + 78 |
+| Go, 1 app, 128 | 2 | `4595d244` | 10:23 | 11,992 | 1.03 | 11,698 | 0% | 3.2 + 2.1 | 130 + 88 |
+| Go, 1 app, 128 | 3 | `6053b8f6` | 10:25 | 12,185 | 0.72 | 17,036 | 0% | 2.1 + 1.4 | 128 + 88 |
+| Go, 1 app, 128 | 4 | `2efb66da` | 10:27 | 12,219 | 0.73 | 16,836 | 0% | 2.2 + 1.4 | 119 + 84 |
+| Go, 1 app, 256 | 1 | `db6b3106` | 10:29 | 48,361 | 2.49 | 19,400 | 0% | 7.8 + 5.0 | 178 + 143 |
+| Go, 1 app, 256 | 2 | `f17d4295` | 10:32 | 48,038 | 2.43 | 19,733 | 0% | 7.8 + 4.9 | 179 + 123 |
+| Go, 1 app, 256 | 3 | `353d05ad` | 10:34 | 49,348 | 2.56 | 19,306 | 0% | 8.0 + 5.2 | 189 + 130 |
+| Go, 1 app, 256 | 4 | `16bca0b8` | 10:36 | 48,768 | 2.54 | 19,201 | 0% | 8.0 + 5.2 | 192 + 133 |
+| Go, 3 apps, 128 | 1 | `2e8b9dc6` | 10:39 | 11,970 | 0.74 | 16,103 | 0% | 2.5 + 1.4 | 234 + 99 |
+| Go, 3 apps, 128 | 2 | `b826d7c3` | 10:41 | 11,884 | 0.74 | 16,023 | 0% | 2.3 + 1.5 | 239 + 99 |
+| Go, 3 apps, 128 | 3 | `fd160b8a` | 10:43 | 12,291 | 0.75 | 16,456 | 0% | 2.4 + 1.4 | 247 + 97 |
+| Go, 3 apps, 128 | 4 | `5fcc8dc3` | 10:45 | 12,050 | 0.73 | 16,518 | 0% | 2.3 + 1.4 | 253 + 96 |
+| Go, 3 apps, 256 | 1 | `9fc38ab2` | 10:47 | 49,496 | 2.80 | 17,663 | 0% | 9.1 + 5.6 | 314 + 139 |
+| Go, 3 apps, 256 | 2 | `16f6180a` | 10:49 | 48,684 | 2.79 | 17,453 | 0% | 8.9 + 5.6 | 334 + 145 |
+| Go, 3 apps, 256 | 3 | `c421ae4a` | 10:51 | 48,611 | 2.81 | 17,290 | 0% | 8.9 + 5.6 | 324 + 139 |
+| Go, 3 apps, 256 | 4 | `35fe764e` | 10:53 | 50,119 | 2.79 | 17,936 | 0% | 9.1 + 5.7 | 351 + 159 |
+| Java, 1 app, 128 | 1 | `7997c7e5` | 10:57 | 11,969 | 2.21 | 5,420 | 18% | 16.4 + 12.5 | 524 + 406 |
+| Java, 1 app, 128 | 2 | `7db36642` | 10:59 | 12,075 | 1.26 | 9,607 | 16% | 8.9 + 5.4 | 767 + 534 |
+| Java, 1 app, 128 | 3 | `3ad7badd` | 11:01 | 11,875 | 0.59 | 20,020 | 6% | 3.1 + 3.0 | 799 + 566 |
+| Java, 1 app, 128 | 4 | `112aacd2` | 11:03 | 12,297 | 0.53 | 23,086 | 13% | 2.2 + 1.9 | 811 + 667 |
+| Java, 1 app, 128 | 5 | `7b98d1fc` | 11:05 | 12,390 | 0.51 | 24,252 | 8% | 2.7 + 1.6 | 811 + 671 |
+| Java, 1 app, 128 | 6 | `5d75f51f` | 11:07 | 12,358 | 0.52 | 23,670 | 7% | 2.8 + 1.5 | 844 + 683 |
+| Java, 1 app, 128 | 7 | `e87d97e9` | 11:09 | 12,250 | 0.47 | 26,203 | 9% | 2.4 + 1.9 | 844 + 702 |
+| Java, 1 app, 256 | 1 | `a43df0ed` | 11:11 | 49,095 | 2.17 | 22,612 | 8% | 10.6 + 6.0 | 1063 + 831 |
+| Java, 1 app, 256 | 2 | `4222cdc1` | 11:13 | 48,875 | 1.85 | 26,357 | 4% | 8.9 + 5.5 | 1080 + 888 |
+| Java, 1 app, 256 | 3 | `8add13f7` | 11:15 | 48,764 | 1.84 | 26,445 | 6% | 9.0 + 4.7 | 1169 + 917 |
+| Java, 1 app, 256 | 4 | `e3b3c204` | 11:17 | 49,057 | 1.83 | 26,829 | 9% | 8.5 + 4.6 | 1227 + 953 |
+| Java, 3 apps, 128 | 1 | `d5b50ec8` | 11:20 | 12,177 | 2.75 | 4,433 | 7% | 29.6 + 15.3 | 1097 + 409 |
+| Java, 3 apps, 128 | 2 | `31b56b32` | 11:22 | 11,905 | 1.65 | 7,207 | 7% | 18.2 + 5.1 | 1605 + 601 |
+| Java, 3 apps, 128 | 3 | `7323ebc1` | 11:24 | 12,106 | 1.40 | 8,637 | 16% | 16.9 + 2.3 | 1976 + 652 |
+| Java, 3 apps, 128 | 4 | `42e9b825` | 11:26 | 12,296 | 0.89 | 13,884 | 10% | 9.6 + 1.8 | 2126 + 662 |
+| Java, 3 apps, 128 | 5 | `b49c6e19` | 11:28 | 12,196 | 0.56 | 21,711 | 4% | 4.0 + 1.4 | 2141 + 664 |
+| Java, 3 apps, 128 | 6 | `b7e932db` | 11:30 | 11,716 | 0.56 | 21,023 | 15% | 3.2 + 1.5 | 2153 + 672 |
+| Java, 3 apps, 128 | 7 | `e16fee25` | 11:32 | 11,947 | 0.64 | 18,534 | 8% | 4.1 + 1.9 | 2194 + 688 |
+| Java, 3 apps, 256 | 1 | `7166f83a` | 11:35 | 48,607 | 2.21 | 21,982 | 22% | 12.3 + 6.0 | 2402 + 882 |
+| Java, 3 apps, 256 | 2 | `b832ff41` | 11:37 | 49,561 | 2.26 | 21,913 | 25% | 10.9 + 5.8 | 2584 + 901 |
+| Java, 3 apps, 256 | 3 | `9e62579c` | 11:39 | 49,256 | 1.99 | 24,727 | 18% | 10.0 + 5.2 | 2610 + 916 |
+| Java, 3 apps, 256 | 4 | `3c99f27b` | 11:41 | 48,202 | 2.11 | 22,842 | 25% | 10.9 + 5.4 | 2645 + 939 |
+| Go, 1 app, no traces, 256 | 1 | `2d2eeae6` | 11:47 | 50,673 | 2.20 | 23,033 | 1% | 6.6 + 4.8 | 151 + 118 |
+| Go, 1 app, no traces, 256 | 2 | `4cd5b52f` | 11:48 | 48,554 | 1.75 | 27,754 | 1% | 6.1 + 4.5 | 153 + 118 |
+| Go, 1 app, no traces, 256 | 3 | `82057537` | 11:50 | 48,496 | 1.74 | 27,929 | 1% | 6.1 + 4.4 | 157 + 127 |
+| Go, 1 app, quiet client, 256 | 1 | `899b99ac` | 11:52 | 48,930 | 2.35 | 20,785 | 0% | 8.0 + 5.2 | 184 + 122 |
+| Go, 1 app, quiet client, 256 | 2 | `476681ac` | 11:53 | 48,339 | 2.34 | 20,648 | 0% | 8.0 + 5.1 | 180 + 140 |
+| Go, 1 app, quiet client, 256 | 3 | `e5e0667e` | 11:54 | 48,764 | 2.39 | 20,366 | 0% | 8.0 + 5.2 | 184 + 140 |
+| Go, 1 app, both, 256 | 1 | `3d6a7a64` | 11:57 | 48,626 | 1.97 | 24,691 | 1% | 6.3 + 4.6 | 145 + 116 |
+| Go, 1 app, both, 256 | 2 | `1829f993` | 11:58 | 49,203 | 1.98 | 24,848 | 0% | 6.3 + 4.6 | 154 + 115 |
+| Go, 1 app, both, 256 | 3 | `11d9269e` | 11:59 | 48,164 | 1.99 | 24,237 | 1% | 6.3 + 4.4 | 140 + 116 |
+
+</details>
+
+## 18. Without traces: equal at 256 users, Java 24% faster at 128
+
+Measured on 2026-12-24, right after section 17 and with the same images. Neither version recorded traces: Go ran with
+`OTEL_TRACES_SAMPLER=always_off` in the client, the app and the gateway. One app instance, 75 seconds between runs.
+
+To tell real differences from chance, the versions took turns: Go, Java, Go, Java. Each block started with fresh pods. No
+run had errors, retries or overflows, and in all 38 the driver counted as many deliveries as there were pushes in the log.
+
+Pushes per second, averages of the warm runs (Java at 128 users: runs 5-7; the others: without the first run), with the
+slowest and the fastest of them:
+
+| | Go | Java |
+|---|---|---|
+| **128 users**, block 1 | 19,476 (19,008-19,814) | 24,036 (22,555-24,836) |
+| block 2 | 19,573 (18,636-20,263) | 24,425 (23,198-26,876) |
+| **256 users**, block 1 | 25,629 (24,556-26,185) | 25,808 (24,897-27,614) |
+| block 2 | 26,177 (25,194-27,542) | 25,945 (24,844-26,629) |
+
+What a push costs at 256 users, averages of both blocks:
+
+| | Go | Java |
+|---|---|---|
+| CPU time, app + gateway | 220 µs | 281 µs |
+| - gateway only | 93 µs | 103 µs |
+| CPU time, whole machine while the pushes run | 433 µs | 461 µs |
+| Memory, app + gateway | 290 MB | 2,022 MB |
+| Standing still, as in section 13 | 0-5% | 3-9% |
+
+### Conclusions
+
+- **At 256 users, the two are equally fast**: the averages of both blocks differ by 0.1%. The machine is nearly full in
+  both cases, so this shows what a push costs on it, not how much one gateway can take.
+- **At 128 users, Java is 24% faster**, in both blocks: its slowest warm run beat Go's fastest. The reason is
+  Go's logging, see [section 19](#19-why-go-was-slower-at-128-users-its-pushes-wait-for-stdout). It isn't the
+  CPU time in the pods: Go needs less of it, 246 µs per push against 351 µs. The drain is short there, 0.6 s against 0.5 s.
+- **Go needs about a fifth less CPU time** in the app and the gateway, and a seventh of the memory.
+- **Go is fast from the first run**; Java needs 3-4 runs after a start.
+- **Tracing was what slowed Go down in section 17**: without it, Go is 33% faster at 256 users, and 15% at 128 (compared
+  with its rounds there without the slow run 2).
+- **The rounds repeat well**: the two blocks differ by 2% at most.
+
+Still uneven: Go's client logs every message at debug level, and Java's driver doesn't; Java may use more memory.
+
+<details><summary>All runs</summary>
+
+Columns as in section 17. The last one is the CPU time per push of the whole machine, in µs. At 128 users it is only a rough
+guide, because the drain is shorter than the second between two samples.
+
+| Round | # | Run | Started | Pushes | Drain time (s) | Pushes/s | Still | CPU | Memory | Machine |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Go, block 1, 128 | 1 | `bf926b55` | 12:20 | 11,785 | 0.61 | 19,267 | 0% | 1.7 + 1.2 | 91 + 70 | 585 |
+| Go, block 1, 128 | 2 | `ff7942b4` | 12:21 | 12,085 | 0.62 | 19,605 | 0% | 1.7 + 1.3 | 101 + 75 | 426 |
+| Go, block 1, 128 | 3 | `1863803b` | 12:22 | 11,836 | 0.62 | 19,008 | 0% | 1.7 + 1.3 | 97 + 75 | 418 |
+| Go, block 1, 128 | 4 | `32797352` | 12:23 | 12,402 | 0.63 | 19,814 | 0% | 1.7 + 1.2 | 96 + 65 | 510 |
+| Go, block 1, 256 | 1 | `c843ec6c` | 12:25 | 49,354 | 2.15 | 22,978 | 1% | 6.3 + 4.7 | 167 + 120 | 553 |
+| Go, block 1, 256 | 2 | `89a5eace` | 12:26 | 48,294 | 1.84 | 26,185 | 1% | 6.0 + 4.5 | 171 + 126 | 422 |
+| Go, block 1, 256 | 3 | `fe288922` | 12:27 | 49,761 | 1.90 | 26,146 | 5% | 6.3 + 4.6 | 167 + 124 | 433 |
+| Go, block 1, 256 | 4 | `a14a51e7` | 12:29 | 48,500 | 1.98 | 24,556 | 3% | 6.1 + 4.5 | 167 + 124 | 484 |
+| Go, block 2, 128 | 1 | `13ff2512` | 12:46 | 12,241 | 0.61 | 19,918 | 0% | 1.8 + 1.3 | 80 + 60 | 552 |
+| Go, block 2, 128 | 2 | `451aaeb6` | 12:47 | 12,209 | 0.62 | 19,821 | 0% | 1.7 + 1.3 | 90 + 67 | 416 |
+| Go, block 2, 128 | 3 | `80de2558` | 12:48 | 11,866 | 0.64 | 18,636 | 2% | 1.7 + 1.2 | 93 + 72 | 447 |
+| Go, block 2, 128 | 4 | `1a74adf0` | 12:50 | 12,075 | 0.60 | 20,263 | 0% | 1.7 + 1.3 | 95 + 71 | 485 |
+| Go, block 2, 256 | 1 | `197ea1ff` | 12:51 | 49,585 | 2.23 | 22,242 | 2% | 6.4 + 4.6 | 152 + 121 | 567 |
+| Go, block 2, 256 | 2 | `5db95ac8` | 12:52 | 48,361 | 1.87 | 25,796 | 1% | 6.1 + 4.5 | 161 + 119 | 422 |
+| Go, block 2, 256 | 3 | `3d0d6b94` | 12:54 | 49,573 | 1.80 | 27,542 | 0% | 6.2 + 4.7 | 164 + 126 | 400 |
+| Go, block 2, 256 | 4 | `9fb7e43d` | 12:55 | 49,055 | 1.95 | 25,194 | 0% | 6.2 + 4.6 | 167 + 123 | 435 |
+| Java, block 1, 128 | 1 | `3e0591a6` | 12:31 | 12,062 | 2.06 | 5,857 | 11% | 16.8 + 15.4 | 605 + 465 | 2555 |
+| Java, block 1, 128 | 2 | `217213f9` | 12:32 | 11,992 | 1.21 | 9,872 | 18% | 10.2 + 5.6 | 799 + 539 | 1253 |
+| Java, block 1, 128 | 3 | `b0ce90ac` | 12:34 | 12,163 | 0.63 | 19,232 | 17% | 4.0 + 2.4 | 843 + 554 | 508 |
+| Java, block 1, 128 | 4 | `9a1a2c91` | 12:35 | 12,137 | 0.49 | 24,772 | 5% | 2.5 + 1.6 | 851 + 611 | 400 |
+| Java, block 1, 128 | 5 | `f91adc78` | 12:36 | 12,195 | 0.49 | 24,836 | 6% | 2.2 + 1.7 | 855 + 617 | 226 |
+| Java, block 1, 128 | 6 | `0f79fc6b` | 12:37 | 11,858 | 0.53 | 22,555 | 3% | 3.0 + 1.7 | 899 + 654 | 464 |
+| Java, block 1, 128 | 7 | `a1569e6b` | 12:39 | 12,538 | 0.51 | 24,718 | 3% | 2.3 + 1.8 | 901 + 716 | 277 |
+| Java, block 1, 256 | 1 | `31e55a7c` | 12:40 | 48,370 | 2.06 | 23,435 | 6% | 9.6 + 5.7 | 1017 + 773 | 590 |
+| Java, block 1, 256 | 2 | `2f08740e` | 12:41 | 48,772 | 1.96 | 24,914 | 9% | 8.9 + 5.5 | 1110 + 794 | 450 |
+| Java, block 1, 256 | 3 | `20af9c17` | 12:43 | 48,736 | 1.96 | 24,897 | 8% | 9.4 + 4.6 | 1213 + 811 | 515 |
+| Java, block 1, 256 | 4 | `1a69da9f` | 12:44 | 48,748 | 1.77 | 27,614 | 7% | 8.5 + 4.7 | 1277 + 854 | 426 |
+| Java, block 2, 128 | 1 | `89e442ae` | 12:58 | 12,360 | 2.10 | 5,896 | 18% | 18.8 + 14.1 | 637 + 472 | 2572 |
+| Java, block 2, 128 | 2 | `9b2e539a` | 12:59 | 11,980 | 1.25 | 9,619 | 14% | 8.5 + 5.6 | 771 + 582 | 1221 |
+| Java, block 2, 128 | 3 | `af33175d` | 13:00 | 11,913 | 0.62 | 19,245 | 6% | 3.5 + 2.3 | 790 + 595 | 479 |
+| Java, block 2, 128 | 4 | `c84e0579` | 13:01 | 12,211 | 0.57 | 21,326 | 5% | 3.0 + 1.9 | 816 + 607 | 497 |
+| Java, block 2, 128 | 5 | `053cdb07` | 13:03 | 11,978 | 0.45 | 26,876 | 10% | 2.1 + 1.7 | 818 + 609 | 202 |
+| Java, block 2, 128 | 6 | `0c4c5872` | 13:04 | 12,124 | 0.52 | 23,200 | 5% | 2.5 + 1.9 | 886 + 678 | 458 |
+| Java, block 2, 128 | 7 | `7f9e877f` | 13:05 | 12,153 | 0.52 | 23,198 | 5% | 2.2 + 2.2 | 885 + 699 | 294 |
+| Java, block 2, 256 | 1 | `2c9cd0fc` | 13:06 | 48,498 | 2.01 | 24,098 | 6% | 9.1 + 5.8 | 976 + 705 | 584 |
+| Java, block 2, 256 | 2 | `1b9bb70f` | 13:08 | 49,338 | 1.99 | 24,844 | 9% | 9.0 + 5.6 | 1090 + 845 | 460 |
+| Java, block 2, 256 | 3 | `c2a61b1c` | 13:09 | 47,675 | 1.79 | 26,629 | 8% | 7.8 + 4.8 | 1148 + 883 | 458 |
+| Java, block 2, 256 | 4 | `8270f902` | 13:10 | 48,041 | 1.82 | 26,362 | 3% | 8.1 + 4.7 | 1189 + 913 | 456 |
+
+</details>
+
+## 19. Why Go was slower at 128 users: its pushes wait for stdout
+
+Measured on 2026-12-24, right after section 18, with Go's traces off again.
+
+### What the profile shows
+
+At 128 users, goroutines queue for stdout. The gateway and the app write each debug line to stdout directly, several per
+push, and only one goroutine can write at a time. Where the pushes were blocked, in the blocking profile over 5 runs:
+
+| | Waiting for stdout | Waiting for the other side's answer |
+|---|---|---|
+| Gateway, handling a push | almost all of the time | - |
+| App, sending a message | 46% | 51%, which is mostly the gateway waiting for its stdout |
+
+The execution trace shows the same. It isn't a lack of CPU, which is why it stood out at 128 users, where the machine still has
+some to spare.
+
+### The test: logs from a background goroutine
+
+`patches/go-async-logs.patch` puts a queue of 8,192 lines in front of stdout, and one goroutine writes them, as Java has done
+since section 15. All lines are still logged. Only the gateway and the app were patched, not the client. One block with the patch
+and then one without, averages of runs 2-4, with the slowest and the fastest:
+
+| Pushes/s | Go, unchanged | Go, background logging | Gain | Java (section 18, both blocks) |
+|---|---|---|---|---|
+| **128 users** | 19,455 (19,213-19,673) | 26,417 (25,360-26,970) | 36% | 24,231 (22,555-26,876) |
+| **256 users** | 26,090 (25,532-26,505) | 29,748 (29,375-30,055) | 14% | 25,877 (24,844-27,614) |
+| CPU time per push at 256, app + gateway | 218 µs | 188 µs | | 281 µs |
+
+### Conclusions
+
+- **Waiting for stdout was the cause.** Without it, Go is no longer behind Java at 128 users.
+- **With both logging in the background, Go is probably the faster one**: by 9% at 128 users, which could be chance, and by 15% at
+  256, where its slowest warm run beat Java's fastest. The two didn't take turns this time, and there was only one block, so this
+  had to be repeated: see [section 20](#20-both-with-background-logging-go-20-faster-at-256-users-no-clear-difference-at-128).
+- **Section 16 expected "a few percent at most"** from this change. Its benchmark wrote into a pipe that `cat` emptied. The
+  container's stdout is probably emptied more slowly; not measured.
+- **It matters at debug level.** With fewer log lines there is less to wait for. Not measured.
+- **For production**, the patch isn't enough: the lines still in the queue are lost when the process ends. It would have to write
+  them out at shutdown. Done for section 20.
+
+### Repeating it
+
+From `scripts/e2e-rounds` (see its [README](../../scripts/e2e-rounds/README.md)), with the Go version deployed and running:
+
+```
+./profile-go.sh 128
+VERSIONS=go BLOCKS=1 ./with-go-patch.sh patches/go-async-logs.patch ./compare.sh asynclogs
+VERSIONS=go BLOCKS=1 ./compare.sh synclogs
+```
+
+The patch is for Go commit `26b10c0`. Later versions have background logging built in: for those two rounds, deploy that commit,
+and set `GO_REPO` to a checkout of it.
+
+<details><summary>All runs</summary>
+
+Columns as in section 18.
+
+| Round | # | Run | Started | Pushes | Drain time (s) | Pushes/s | Still | CPU | Memory | Machine |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Background logging, 128 | 1 | `0a799e2c` | 13:31 | 12,169 | 0.46 | 26,293 | 14% | 1.5 + 1.0 | 92 + 82 | 353 |
+| Background logging, 128 | 2 | `93431501` | 13:32 | 12,381 | 0.46 | 26,970 | 12% | 1.4 + 0.9 | 99 + 76 | 332 |
+| Background logging, 128 | 3 | `16017818` | 13:33 | 12,325 | 0.49 | 25,360 | 10% | 1.4 + 1.0 | 106 + 81 | 236 |
+| Background logging, 128 | 4 | `a154cb09` | 13:35 | 12,145 | 0.45 | 26,922 | 6% | 1.4 + 1.0 | 97 + 81 | 397 |
+| Background logging, 256 | 1 | `4c186177` | 13:36 | 48,554 | 1.80 | 27,003 | 13% | 5.4 + 3.6 | 152 + 116 | 495 |
+| Background logging, 256 | 2 | `1836da7b` | 13:37 | 48,693 | 1.66 | 29,375 | 10% | 5.5 + 3.6 | 155 + 112 | 417 |
+| Background logging, 256 | 3 | `9f877f6d` | 13:39 | 48,535 | 1.63 | 29,813 | 10% | 5.3 + 3.9 | 168 + 129 | 399 |
+| Background logging, 256 | 4 | `631e8849` | 13:40 | 48,869 | 1.63 | 30,055 | 7% | 5.2 + 4.0 | 172 + 127 | 406 |
+| Unchanged, 128 | 1 | `1c195062` | 13:43 | 12,186 | 0.62 | 19,658 | 2% | 1.8 + 1.3 | 79 + 67 | 570 |
+| Unchanged, 128 | 2 | `f9a17015` | 13:44 | 12,220 | 0.63 | 19,478 | 0% | 1.8 + 1.2 | 92 + 71 | 412 |
+| Unchanged, 128 | 3 | `c56f2c39` | 13:46 | 12,068 | 0.63 | 19,213 | 0% | 1.7 + 1.2 | 94 + 74 | 466 |
+| Unchanged, 128 | 4 | `d15ee12b` | 13:47 | 12,042 | 0.61 | 19,673 | 0% | 1.7 + 1.2 | 94 + 74 | 498 |
+| Unchanged, 256 | 1 | `60101420` | 13:48 | 47,976 | 2.11 | 22,738 | 0% | 6.2 + 4.5 | 159 + 123 | 559 |
+| Unchanged, 256 | 2 | `3832eadb` | 13:50 | 48,549 | 1.85 | 26,232 | 0% | 6.1 + 4.5 | 151 + 122 | 459 |
+| Unchanged, 256 | 3 | `ac46f13e` | 13:51 | 48,438 | 1.83 | 26,505 | 2% | 6.1 + 4.5 | 159 + 129 | 450 |
+| Unchanged, 256 | 4 | `00cb23eb` | 13:52 | 49,227 | 1.93 | 25,532 | 0% | 6.2 + 4.5 | 163 + 113 | 463 |
+
+</details>
+
+## 20. Both with background logging: Go 20% faster at 256 users, no clear difference at 128
+
+Measured on 2026-12-24. Go now writes its logs from a background goroutine for good (`pkgs/logging/background.go`, in the
+gateway and the e2e app, not yet committed when this was measured), and writes out the queued lines at shutdown. Otherwise
+as in section 18: no traces, one app instance, 75 seconds between runs, and the versions took turns in two blocks.
+
+Averages of the warm runs, with the slowest and the fastest:
+
+| Pushes/s | Go | Java |
+|---|---|---|
+| **128 users**, block 1 | 24,146 (22,254-25,115) | 26,306 (25,148-27,614) |
+| 128 users, block 2 | 23,996 (22,632-24,685) | 24,518 (23,251-25,528) |
+| **256 users**, block 1 | 30,611 (30,085-30,889) | 25,523 (24,755-25,940) |
+| 256 users, block 2 | 30,973 (30,208-32,169) | 25,984 (25,483-26,485) |
+
+| At 256 users, app + gateway, blocks 1 / 2 | Go | Java |
+|---|---|---|
+| CPU time per push | 191 / 191 µs | 282 / 277 µs |
+| Memory | 296 / 299 MB | 2,094 / 2,134 MB |
+
+All 38 runs finished without errors, and every message was delivered.
+
+### Conclusions
+
+- **At 256 users, Go is 20% faster**, in both blocks, and its slowest warm run beat Java's fastest. The machine is nearly full
+  there, and Go needs about a third less CPU time per push.
+- **At 128 users, there is no clear difference.** Java was ahead by 9% and 2%, but its own two blocks differ by 7%, and the
+  runs overlap.
+- **Go gained 24% at 128 users and 19% at 256** over section 18. At 128, that is less than the 36% of the patch in section 19,
+  which was a single block.
+- **It is still one laptop**, with the test client, the monitoring and debug logs on it. This doesn't show how much a single
+  gateway can take.
+
+### Repeating it
+
+From `scripts/e2e-rounds`, with both versions deployed: `./compare.sh bglogs`
+
+<details><summary>All runs</summary>
+
+Columns as in section 18.
+
+| Round | # | Run | Started | Pushes | Drain time (s) | Pushes/s | Still | CPU | Memory | Machine |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Go, block 1, 128 | 1 | `ba248287` | 14:44 | 12,122 | 0.50 | 24,011 | 10% | 1.5 + 1.1 | 108 + 77 | 396 |
+| Go, block 1, 128 | 2 | `68859f0b` | 14:45 | 12,373 | 0.49 | 25,069 | 5% | 1.5 + 1.0 | 104 + 83 | 370 |
+| Go, block 1, 128 | 3 | `90e216fe` | 14:46 | 12,140 | 0.48 | 25,115 | 9% | 1.5 + 1.0 | 103 + 79 | 247 |
+| Go, block 1, 128 | 4 | `4f16a7a4` | 14:47 | 12,208 | 0.55 | 22,254 | 24% | 1.4 + 1.0 | 88 + 78 | 461 |
+| Go, block 1, 256 | 1 | `7ec9618e` | 14:49 | 48,704 | 1.79 | 27,154 | 9% | 5.4 + 4.1 | 175 + 123 | 489 |
+| Go, block 1, 256 | 2 | `0009ea4e` | 14:50 | 48,176 | 1.56 | 30,858 | 6% | 5.3 + 3.8 | 167 + 133 | 376 |
+| Go, block 1, 256 | 3 | `604b85e3` | 14:51 | 49,351 | 1.60 | 30,889 | 6% | 5.4 + 4.0 | 161 + 134 | 369 |
+| Go, block 1, 256 | 4 | `3a5adb81` | 14:53 | 48,194 | 1.60 | 30,085 | 4% | 5.5 + 3.9 | 161 + 133 | 367 |
+| Java, block 1, 128 | 1 | `04097826` | 14:55 | 12,033 | 2.09 | 5,766 | 18% | 17.6 + 14.7 | 555 + 460 | 2581 |
+| Java, block 1, 128 | 2 | `4a2bfca4` | 14:56 | 11,981 | 1.16 | 10,324 | 19% | 9.5 + 5.2 | 698 + 552 | 1149 |
+| Java, block 1, 128 | 3 | `b95a92a8` | 14:58 | 12,365 | 0.59 | 20,874 | 7% | 3.3 + 2.3 | 732 + 576 | 439 |
+| Java, block 1, 128 | 4 | `8b2a68f0` | 14:59 | 12,114 | 0.61 | 19,899 | 9% | 4.4 + 1.6 | 773 + 635 | 580 |
+| Java, block 1, 128 | 5 | `02105669` | 15:00 | 12,095 | 0.48 | 25,148 | 5% | 2.4 + 1.6 | 808 + 643 | 220 |
+| Java, block 1, 128 | 6 | `220d0ce7` | 15:01 | 12,127 | 0.46 | 26,155 | 6% | 2.3 + 1.4 | 820 + 648 | 379 |
+| Java, block 1, 128 | 7 | `5bc7ca26` | 15:03 | 12,054 | 0.44 | 27,614 | 7% | 2.2 + 1.5 | 824 + 655 | 273 |
+| Java, block 1, 256 | 1 | `7a2d27dd` | 15:04 | 49,284 | 2.04 | 24,146 | 6% | 9.8 + 5.5 | 1114 + 683 | 574 |
+| Java, block 1, 256 | 2 | `b20d8df5` | 15:05 | 49,307 | 1.99 | 24,755 | 10% | 8.8 + 6.4 | 1161 + 861 | 457 |
+| Java, block 1, 256 | 3 | `7f5997b7` | 15:07 | 49,633 | 1.91 | 25,940 | 9% | 8.8 + 4.6 | 1200 + 892 | 476 |
+| Java, block 1, 256 | 4 | `f21bd617` | 15:08 | 48,919 | 1.89 | 25,875 | 8% | 7.9 + 5.3 | 1224 + 944 | 442 |
+| Go, block 2, 128 | 1 | `946c32d5` | 15:10 | 12,172 | 0.50 | 24,494 | 7% | 1.5 + 1.0 | 107 + 68 | 400 |
+| Go, block 2, 128 | 2 | `8ab2c5b2` | 15:11 | 11,990 | 0.49 | 24,671 | 3% | 1.5 + 0.9 | 109 + 71 | 375 |
+| Go, block 2, 128 | 3 | `e0ca28e4` | 15:12 | 12,090 | 0.53 | 22,632 | 16% | 1.5 + 1.0 | 119 + 82 | 275 |
+| Go, block 2, 128 | 4 | `30e21127` | 15:14 | 12,605 | 0.51 | 24,685 | 18% | 1.5 + 1.1 | 99 + 82 | 450 |
+| Go, block 2, 256 | 1 | `8684ea63` | 15:15 | 48,864 | 1.81 | 26,955 | 11% | 5.4 + 3.9 | 160 + 130 | 491 |
+| Go, block 2, 256 | 2 | `3da574ba` | 15:16 | 49,435 | 1.62 | 30,543 | 4% | 5.4 + 3.9 | 176 + 128 | 393 |
+| Go, block 2, 256 | 3 | `1a0b041f` | 15:18 | 47,670 | 1.48 | 32,169 | 4% | 5.3 + 3.9 | 166 + 130 | 372 |
+| Go, block 2, 256 | 4 | `65e23806` | 15:19 | 49,636 | 1.64 | 30,208 | 9% | 5.5 + 4.0 | 170 + 126 | 371 |
+| Java, block 2, 128 | 1 | `f6b55e26` | 15:22 | 12,061 | 2.14 | 5,626 | 23% | 16.7 + 13.3 | 632 + 448 | 2682 |
+| Java, block 2, 128 | 2 | `eed70f43` | 15:23 | 12,405 | 1.27 | 9,787 | 18% | 8.6 + 6.0 | 772 + 577 | 1288 |
+| Java, block 2, 128 | 3 | `38f82765` | 15:24 | 11,836 | 0.57 | 20,916 | 10% | 3.2 + 2.1 | 785 + 607 | 414 |
+| Java, block 2, 128 | 4 | `54abfebf` | 15:25 | 12,218 | 0.61 | 19,879 | 11% | 2.8 + 2.6 | 810 + 636 | 554 |
+| Java, block 2, 128 | 5 | `8808fc4c` | 15:27 | 12,018 | 0.52 | 23,251 | 9% | 2.5 + 1.9 | 826 + 726 | 253 |
+| Java, block 2, 128 | 6 | `2de25b38` | 15:28 | 12,357 | 0.48 | 25,528 | 5% | 2.7 + 1.7 | 857 + 738 | 404 |
+| Java, block 2, 128 | 7 | `ba1df975` | 15:29 | 12,243 | 0.49 | 24,776 | 9% | 2.1 + 1.8 | 862 + 749 | 255 |
+| Java, block 2, 256 | 1 | `442feac7` | 15:30 | 48,623 | 2.10 | 23,133 | 7% | 9.8 + 6.2 | 990 + 814 | 594 |
+| Java, block 2, 256 | 2 | `4daf8da5` | 15:32 | 48,998 | 1.89 | 25,985 | 5% | 9.0 + 5.5 | 1115 + 912 | 435 |
+| Java, block 2, 256 | 3 | `5e43cebb` | 15:33 | 48,919 | 1.85 | 26,485 | 6% | 8.3 + 4.8 | 1164 + 960 | 461 |
+| Java, block 2, 256 | 4 | `5a75cf47` | 15:34 | 49,342 | 1.94 | 25,483 | 7% | 8.6 + 4.7 | 1246 + 1005 | 466 |
 
 </details>
