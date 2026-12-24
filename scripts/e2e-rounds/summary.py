@@ -4,7 +4,7 @@ Usage: summary.py [--averages] <round directory>...
   --averages  one line per round instead, over its warm runs: without the first one, or for Java, if there are 7 runs or
               more, without the first four
 
-"missed" compares the pushes with the deliveries that the test client counted, as Prometheus has them (PROMETHEUS_URL, or
+"missed" compares the pushes with the deliveries that the test driver counted, as Prometheus has them (PROMETHEUS_URL, or
 the service in minikube's monitoring namespace). "?" if Prometheus doesn't answer or no longer has them.
 Reads the recordings of older rounds, too: one app instance, without CPU time and memory.
 """
@@ -63,7 +63,7 @@ def prometheus_url():
 
 
 def deliveries(run_id, start):
-    """How many deliveries the test client counted in the run, or None if unknown."""
+    """How many deliveries the test driver counted in the run, or None if unknown."""
     query = ' or '.join(f'max(max_over_time(ws_e2e_test_delivery_duration_{unit}_count{{runId="{run_id}"}}[10m]))' for unit in ('ms', 'us'))
     try:
         # Metrics come every few seconds: look a while after the run, but not into the future

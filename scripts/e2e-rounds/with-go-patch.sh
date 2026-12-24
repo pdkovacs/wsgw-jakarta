@@ -4,7 +4,7 @@
 #   with-go-patch.sh <patch file> <command> [arguments]
 #   e.g. VERSIONS=go BLOCKS=1 with-go-patch.sh patches/go-async-logs.patch ./compare.sh asynclogs
 #
-# Env: GO_REPO, see changed-go.sh. Patches the gateway and the app, not the client. Puts the deployed images back at the end.
+# Env: GO_REPO, see changed-go.sh. Patches the gateway and the app, not the driver. Puts the deployed images back at the end.
 set -euo pipefail
 patch_file=$(realpath "${1:?patch file}"); shift
 source "$(dirname "$0")/cluster.sh"

@@ -18,10 +18,11 @@ label=${2:?label}
 users=${3:?user count}
 runs=${4:-7}
 gap=${GAP:-120}
+driver=wsgw-e2e-driver
 
 case $version in
-  go)   namespace=wsgw-e2e;     client=wsgw-e2e-client; other=wsgw-jakarta ;;
-  java) namespace=wsgw-jakarta; client=wsgw-e2e-driver; other=wsgw-e2e ;;
+  go)   namespace=wsgw-e2e;     other=wsgw-jakarta ;;
+  java) namespace=wsgw-jakarta; other=wsgw-e2e ;;
   *)    echo "first argument: go or java" >&2; exit 2 ;;
 esac
 
@@ -102,7 +103,7 @@ stop_all() {
     stop_push_log "${containers[$i]}"
   done
   stop_sampler deployment/wsgw sockets-gateway.txt
-  stop_sampler "deployment/$client" sockets-client.txt
+  stop_sampler "deployment/$driver" sockets-client.txt
   kill "${background[@]}" 2>/dev/null || true
   wait 2>/dev/null || true
 }
@@ -111,7 +112,7 @@ find_app_pods
 check_other_version_is_off
 mkdir -p "$out"
 save_settings > "$out/meta.txt"
-url=http://$($kube get service "$client" -o jsonpath='{.spec.clusterIP}'):8080/run
+url=http://$($kube get service "$driver" -o jsonpath='{.spec.clusterIP}'):8080/run
 
 trap stop_all EXIT
 for i in "${!app_pods[@]}"; do
@@ -120,7 +121,7 @@ for i in "${!app_pods[@]}"; do
   start_push_log "${containers[$i]}" "pushes-$i.txt"
 done
 start_sampler deployment/wsgw sockets-gateway.txt
-start_sampler "deployment/$client" sockets-client.txt
+start_sampler "deployment/$driver" sockets-client.txt
 sleep 4
 
 for i in $(seq "$runs"); do

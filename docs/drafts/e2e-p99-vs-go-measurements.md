@@ -1100,7 +1100,8 @@ VERSIONS=go BLOCKS=1 ./compare.sh synclogs
 ```
 
 The patch is for Go commit `26b10c0`. Later versions have background logging built in: for those two rounds, deploy that commit,
-and set `GO_REPO` to a checkout of it.
+and set `GO_REPO` to a checkout of it. The scripts have to be those of commit `be4ded5` of this repo: the Go driver was still called
+`wsgw-e2e-client` then.
 
 <details><summary>All runs</summary>
 

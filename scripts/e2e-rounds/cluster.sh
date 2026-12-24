@@ -5,10 +5,10 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 rounds_dir=${ROUNDS_DIR:-$HOME/claude-conversations/wsgw-jakarta/rounds}
 
 namespace_of() { case $1 in go) echo wsgw-e2e ;; java) echo wsgw-jakarta ;; *) echo "go or java, not $1" >&2; return 2 ;; esac; }
-client_of() { case $1 in go) echo wsgw-e2e-client ;; java) echo wsgw-e2e-driver ;; esac; }
+driver=wsgw-e2e-driver
 # kube <version> <kubectl arguments>
 kube() { local ns; ns=$(namespace_of "$1") || return; shift; kubectl --context minikube -n "$ns" "$@"; }
-deployments_of() { echo "deployment/wsgw deployment/wsgw-e2e-app deployment/wsgw-e2e-app-proxy deployment/$(client_of "$1")"; }
+deployments_of() { echo "deployment/wsgw deployment/wsgw-e2e-app deployment/wsgw-e2e-app-proxy deployment/$driver"; }
 
 # wait_for_pods <version> <count>: until exactly that many pods are left, besides the tracking backend's
 wait_for_pods() {
@@ -55,6 +55,6 @@ restore_scales() {
 # start_test_run <version> <users>
 start_test_run() {
   curl -s -m 600 -w ' %{http_code}' -u user1:crixcrax1 -X POST \
-    "http://$(kube "$1" get service "$(client_of "$1")" -o jsonpath='{.spec.clusterIP}'):8080/run?user-count=$2&timeout=5m" | tr -d '\n'
+    "http://$(kube "$1" get service "$driver" -o jsonpath='{.spec.clusterIP}'):8080/run?user-count=$2&timeout=5m" | tr -d '\n'
   echo
 }
