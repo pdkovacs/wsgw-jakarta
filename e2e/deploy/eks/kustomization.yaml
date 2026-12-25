@@ -1,0 +1,25 @@
+# The Java version on EKS. deploy.sh in the wsgw repo fills in ECR_REGISTRY and GIT_COMMIT.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: wsgw-jakarta
+
+resources:
+  - ../k8s/gateway
+  - ../k8s/app
+  - ../k8s/driver
+  - ../k8s/valkey
+components:
+  # From the wsgw repo next to this one, so that Go and Java run in the same places with the same resources
+  - ../../../../wsgw/test/e2e/deploy/aws/k8s/common
+
+images:
+  - { name: wsgw-jakarta/wsgw, newName: ECR_REGISTRY/wsgw-e2e/java/wsgw, newTag: GIT_COMMIT }
+  - { name: wsgw-jakarta/e2e-app, newName: ECR_REGISTRY/wsgw-e2e/java/app, newTag: GIT_COMMIT }
+  - { name: wsgw-jakarta/e2e-driver, newName: ECR_REGISTRY/wsgw-e2e/java/driver, newTag: GIT_COMMIT }
+
+# On minikube, the tasks create this from their parameters
+configMapGenerator:
+  - name: wsgw-e2e-app-config
+    literals:
+      - CONNECTION_TRACKING=valkey
+      - CONNECTION_TRACKING_URL=redis://valkey:6379

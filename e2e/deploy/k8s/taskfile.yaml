@@ -17,6 +17,8 @@ includes:
     internal: true
 
 vars:
+  # The cluster to deploy to, whatever the current context is. The images are built into minikube's Docker
+  KUBE_CONTEXT: '{{.KUBE_CONTEXT | default "minikube"}}'
   # Everything (the e2e app and driver, their backends, and the gateway) lives in this namespace
   NAMESPACE: '{{.NAMESPACE | default "wsgw-jakarta"}}'
   # in-memory | valkey | dynamodb
@@ -31,23 +33,23 @@ tasks:
   namespace:
     desc: Create the {{.NAMESPACE}} namespace, if missing
     cmds:
-      - kubectl create namespace {{.NAMESPACE}} --dry-run=client -o yaml | kubectl apply -f -
+      - kubectl --context {{.KUBE_CONTEXT}} create namespace {{.NAMESPACE}} --dry-run=client -o yaml | kubectl --context {{.KUBE_CONTEXT}} apply -f -
 
   valkey:
     desc: Deploy Valkey into the {{.NAMESPACE}} namespace
     deps: [namespace]
     cmds:
-      - kubectl -n {{.NAMESPACE}} apply -f ./valkey/valkey.yaml
-      - kubectl -n {{.NAMESPACE}} rollout status deployment/valkey --timeout=120s
+      - kubectl --context {{.KUBE_CONTEXT}} -n {{.NAMESPACE}} apply -f ./valkey/valkey.yaml
+      - kubectl --context {{.KUBE_CONTEXT}} -n {{.NAMESPACE}} rollout status deployment/valkey --timeout=120s
 
   dynamodb:
     desc: Deploy dynamodb-local into the {{.NAMESPACE}} namespace and create the table
     deps: [namespace]
     cmds:
-      - kubectl -n {{.NAMESPACE}} apply -f ./dynamodb/dynamodb.yaml
-      - kubectl -n {{.NAMESPACE}} rollout status deployment/dynamodb-local --timeout=120s
+      - kubectl --context {{.KUBE_CONTEXT}} -n {{.NAMESPACE}} apply -f ./dynamodb/dynamodb.yaml
+      - kubectl --context {{.KUBE_CONTEXT}} -n {{.NAMESPACE}} rollout status deployment/dynamodb-local --timeout=120s
       - |
-        kubectl -n {{.NAMESPACE}} port-forward service/dynamodb-local 8000:8000 > /dev/null &
+        kubectl --context {{.KUBE_CONTEXT}} -n {{.NAMESPACE}} port-forward service/dynamodb-local 8000:8000 > /dev/null &
         PF_PID=$!
         trap "/bin/kill $PF_PID 2>/dev/null" EXIT
         until nc -z localhost 8000 2>/dev/null; do
@@ -69,7 +71,7 @@ tasks:
     cmds:
       - |
         # Shared by the app (who may log in) and the driver (who it logs in as); delete the secret to regenerate it
-        if kubectl -n {{.NAMESPACE}} get secret wsgw-e2e-app-users > /dev/null 2>&1; then
+        if kubectl --context {{.KUBE_CONTEXT}} -n {{.NAMESPACE}} get secret wsgw-e2e-app-users > /dev/null 2>&1; then
           echo "secret wsgw-e2e-app-users exists, leaving it as is"
           exit 0
         fi
@@ -82,7 +84,7 @@ tasks:
           pwcreds="${pwcreds}{\"username\":\"user${nummer}\",\"password\":\"${password_base}${nummer}\"}"
         done
         pwcreds="${pwcreds}]"
-        kubectl -n {{.NAMESPACE}} create secret generic wsgw-e2e-app-users "--from-literal=PASSWORD_CREDENTIALS=$pwcreds"
+        kubectl --context {{.KUBE_CONTEXT}} -n {{.NAMESPACE}} create secret generic wsgw-e2e-app-users "--from-literal=PASSWORD_CREDENTIALS=$pwcreds"
 
   app:
     desc: Build the e2e app's image and (re)deploy it, {{.APP_INSTANCES}} instances, into the {{.NAMESPACE}} namespace
@@ -98,16 +100,16 @@ tasks:
         if: '[ "{{.CONNECTION_TRACKING}}" = valkey ]'
       - task: dynamodb
         if: '[ "{{.CONNECTION_TRACKING}}" = dynamodb ]'
-      - kubectl -n {{.NAMESPACE}} create configmap wsgw-e2e-app-config
+      - kubectl --context {{.KUBE_CONTEXT}} -n {{.NAMESPACE}} create configmap wsgw-e2e-app-config
           --from-literal=CONNECTION_TRACKING={{.CONNECTION_TRACKING}}
           --from-literal=CONNECTION_TRACKING_URL={{.CONNECTION_TRACKING_URL}}
-          --dry-run=client -o yaml | kubectl -n {{.NAMESPACE}} apply -f -
-      - kubectl -n {{.NAMESPACE}} apply -f ./app/e2e-app.yaml
+          --dry-run=client -o yaml | kubectl --context {{.KUBE_CONTEXT}} -n {{.NAMESPACE}} apply -f -
+      - kubectl --context {{.KUBE_CONTEXT}} -n {{.NAMESPACE}} apply -f ./app/e2e-app.yaml
       # The manifest leaves replicas out, so that applying it doesn't reset the count
-      - kubectl -n {{.NAMESPACE}} scale deployment/wsgw-e2e-app --replicas={{.APP_INSTANCES}}
+      - kubectl --context {{.KUBE_CONTEXT}} -n {{.NAMESPACE}} scale deployment/wsgw-e2e-app --replicas={{.APP_INSTANCES}}
       # The tag is the same on every build: restart so the pods pick up the new image
-      - kubectl -n {{.NAMESPACE}} rollout restart deployment/wsgw-e2e-app
-      - kubectl -n {{.NAMESPACE}} rollout status deployment/wsgw-e2e-app --timeout=120s
+      - kubectl --context {{.KUBE_CONTEXT}} -n {{.NAMESPACE}} rollout restart deployment/wsgw-e2e-app
+      - kubectl --context {{.KUBE_CONTEXT}} -n {{.NAMESPACE}} rollout status deployment/wsgw-e2e-app --timeout=120s
       # After the instances' headless service: Envoy's service then takes over the name wsgw-e2e-app
       - task: app-proxy
 
@@ -115,30 +117,30 @@ tasks:
     desc: (Re)deploy Envoy, which balances the requests over the e2e app's instances, into the {{.NAMESPACE}} namespace
     deps: [namespace]
     cmds:
-      - kubectl -n {{.NAMESPACE}} create configmap wsgw-e2e-app-proxy-config
+      - kubectl --context {{.KUBE_CONTEXT}} -n {{.NAMESPACE}} create configmap wsgw-e2e-app-proxy-config
           --from-file=envoy.yaml=./app/envoy.yaml
-          --dry-run=client -o yaml | kubectl -n {{.NAMESPACE}} apply -f -
-      - kubectl -n {{.NAMESPACE}} apply -f ./app/app-proxy.yaml
+          --dry-run=client -o yaml | kubectl --context {{.KUBE_CONTEXT}} -n {{.NAMESPACE}} apply -f -
+      - kubectl --context {{.KUBE_CONTEXT}} -n {{.NAMESPACE}} apply -f ./app/app-proxy.yaml
       # Envoy reads its config only at start: restart so a change to it takes effect
-      - kubectl -n {{.NAMESPACE}} rollout restart deployment/wsgw-e2e-app-proxy
-      - kubectl -n {{.NAMESPACE}} rollout status deployment/wsgw-e2e-app-proxy --timeout=120s
+      - kubectl --context {{.KUBE_CONTEXT}} -n {{.NAMESPACE}} rollout restart deployment/wsgw-e2e-app-proxy
+      - kubectl --context {{.KUBE_CONTEXT}} -n {{.NAMESPACE}} rollout status deployment/wsgw-e2e-app-proxy --timeout=120s
 
   driver:
     desc: Build the e2e driver's image and (re)deploy it into the {{.NAMESPACE}} namespace
     deps: [namespace, userdb]
     cmds:
       - task: driver:image
-      - kubectl -n {{.NAMESPACE}} apply -f ./driver/e2e-driver.yaml
+      - kubectl --context {{.KUBE_CONTEXT}} -n {{.NAMESPACE}} apply -f ./driver/e2e-driver.yaml
       # The tag is the same on every build: restart so the pods pick up the new image
-      - kubectl -n {{.NAMESPACE}} rollout restart deployment/wsgw-e2e-driver
-      - kubectl -n {{.NAMESPACE}} rollout status deployment/wsgw-e2e-driver --timeout=120s
+      - kubectl --context {{.KUBE_CONTEXT}} -n {{.NAMESPACE}} rollout restart deployment/wsgw-e2e-driver
+      - kubectl --context {{.KUBE_CONTEXT}} -n {{.NAMESPACE}} rollout status deployment/wsgw-e2e-driver --timeout=120s
 
   gateway:
     desc: Build the gateway's image and (re)deploy it into the {{.NAMESPACE}} namespace
     deps: [namespace]
     cmds:
       - task: gateway:image
-      - kubectl -n {{.NAMESPACE}} apply -f ./gateway/wsgw.yaml
+      - kubectl --context {{.KUBE_CONTEXT}} -n {{.NAMESPACE}} apply -f ./gateway/wsgw.yaml
       # The tag is the same on every build: restart so the pods pick up the new image
-      - kubectl -n {{.NAMESPACE}} rollout restart deployment/wsgw
-      - kubectl -n {{.NAMESPACE}} rollout status deployment/wsgw --timeout=120s
+      - kubectl --context {{.KUBE_CONTEXT}} -n {{.NAMESPACE}} rollout restart deployment/wsgw
+      - kubectl --context {{.KUBE_CONTEXT}} -n {{.NAMESPACE}} rollout status deployment/wsgw --timeout=120s

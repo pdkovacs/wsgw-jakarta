@@ -24,12 +24,17 @@ tasks:
       - $(git rev-parse --show-toplevel)/scripts/mvn.sh -B -q -f "$(git rev-parse --show-toplevel)/pom.xml" -pl :wsgw-e2e-driver -am package -DskipTests
       - touch target/lib/.stamp
 
-  image:
-    desc: Build the e2e driver and its image, straight into minikube's Docker
+  package:
+    desc: Build the e2e driver, into what the Dockerfile copies
     deps: [lib]
     cmds:
       # mdep.skip: target/lib is maintained by the lib task, not refreshed on every build
       - $(git rev-parse --show-toplevel)/scripts/mvn.sh -B -q -f "$(git rev-parse --show-toplevel)/pom.xml" -pl :wsgw-e2e-driver -am package -DskipTests -Dmdep.skip=true
+
+  image:
+    desc: Build the e2e driver and its image, straight into minikube's Docker
+    cmds:
+      - task: package
       # One command: docker-env only applies to the shell it is eval'ed in
       - |
         eval "$(minikube docker-env)"

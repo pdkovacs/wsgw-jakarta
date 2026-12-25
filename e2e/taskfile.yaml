@@ -10,3 +10,8 @@ includes:
   k8s:
     taskfile: ./deploy/k8s/taskfile.yaml
     dir: ./deploy/k8s
+  # eks-push, eks-deploy and the like
+  eks:
+    taskfile: ./deploy/eks/taskfile.yaml
+    dir: ./deploy/eks
+    flatten: true

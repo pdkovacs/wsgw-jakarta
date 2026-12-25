@@ -1,0 +1,5 @@
+# For the overlay in ../../eks. The tasks for minikube apply the files themselves.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - valkey.yaml
