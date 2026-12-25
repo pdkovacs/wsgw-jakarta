@@ -13,13 +13,15 @@ everything shares 16 cores, and the CPU is full at 256 users.
 
 ## 1. The admin setup (Terraform, `wsgw/test/e2e/deploy/aws/eks-admin`)
 - Written, not applied yet. Its README has the steps. An administrator applies it once.
-- It creates the permission set `WsgwEksTest`, the cluster's and the nodes' IAM roles, and a budget alert.
+- It creates the permission set `WsgwEksTest`, a budget alert, and the IAM roles of the cluster, the nodes and the Job that runs
+  the rounds.
 - The restricted profile can't write IAM, and in EC2 it can only change what has the tag `Project=wsgw-e2e-eks`.
 
 ## 2. The cluster (Terraform, `wsgw/test/e2e/deploy/aws/eks`)
 - Written, not run yet. Its README has the details.
 - A root module of its own: `aws-deploy` applies all of `aws/tf`, Cognito included, and its AWS provider (`~> 4.0`) is old.
 - The restricted profile creates it. It keeps its state in the existing S3 bucket, under `wsgw/e2etest/eks/`.
+- Pod Identity gives the Job of section 5 its AWS role. Other pods get none.
 - Region `eu-west-1`, three zones. Node groups, x86, not burstable (no `t3`):
 
   | Node group | Nodes | Zones |
@@ -55,7 +57,7 @@ What still differs from a typical production setup, to be stated with the result
 
 ## 4. Images and manifests (both repos)
 - Written, not used on AWS yet. The steps are in the README of section 2.
-- ECR repositories `wsgw-e2e/*`, and tasks that push the six images, tagged with the git commit. They have a Terraform module
+- ECR repositories `wsgw-e2e/*`, and tasks that push the seven images, tagged with the git commit. They have a Terraform module
   of their own (`wsgw/test/e2e/deploy/aws/ecr`), so that the images can be there before the cluster is, and survive it.
 - Kustomize overlays for EKS; the minikube manifests stay as they are. They change:
   - the image names, and `imagePullPolicy: Never`
@@ -67,12 +69,19 @@ What still differs from a typical production setup, to be stated with the result
 - Monitoring: Alloy and Prometheus only, traces off. Loki would add load, and the rounds don't need it.
 
 ## 5. The round scripts (`wsgw-jakarta/scripts/e2e-rounds`)
-- `--context minikube` becomes a setting. `minikube ssh` and `docker logs` don't exist on EKS.
-- Instead, a small pod on each app node filters the pushes out of the log files there. The kubelet's log size limit has to be
-  raised, or lines get lost.
-- Start the runs and query Prometheus through `kubectl port-forward`.
-- Record each node's CPU, to show that the gateway was the limit, and not the app or the driver.
-- **Sample the CPU more often** than once per second: a run at 128 users lasts about half a second.
+- Written, not used on AWS yet. Their README has the details.
+- `CLUSTER=eks` instead of `minikube`, which stays the default.
+- On EKS, a small pod on each node filters the pushes out of the app's log files there. `minikube ssh` and `docker logs` don't
+  exist on EKS. The kubelet's log size limit is raised in section 2, or lines would get lost.
+- The runs are started and Prometheus is queried through `kubectl port-forward`.
+- The summary shows how busy the gateway's, the app's and the driver's node are during the pushes, to show that the gateway was
+  the limit. The CPU is sampled every 0.25 s on EKS: a run at 128 users lasts about half a second.
+- `zone-latency.sh` measures the round trip between the nodes.
+- **The rounds run as a Job in the cluster** (`task e2e:eks-rounds`), so the laptop can be off meanwhile:
+  - It runs on the monitoring node, and starts with `zone-latency.sh`.
+  - It uploads to S3 (`wsgw/e2etest/results/`, in the bucket with the Terraform states) at the start, every minute, and at the
+    end. At the end, it adds a snapshot of Prometheus's data.
+  - When everything is uploaded, it stops the nodes. `eks-down` still has to be run by hand.
 
 ## 6. Measure
 - Check first: a short run at 32 users per version, no missing messages, and the same numbers on minikube as before.
@@ -84,7 +93,7 @@ What still differs from a typical production setup, to be stated with the result
 - If the app or the driver fills up first, enlarge that one.
 - At the levels that matter: Go and Java in turns, two blocks, as in section 20. Results go into a new section. They can't be
   compared directly with section 20, which had one app instance.
-- Run `eks-down`, then check that no nodes, disks or load balancers are left.
+- Fetch the results with `eks-rounds-fetch`. Run `eks-down`, then check that no nodes, disks or load balancers are left.
 
 ## Time and cost
 - Creating the cluster takes 15-20 minutes, and each comparison about 50.

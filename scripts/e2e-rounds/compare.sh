@@ -4,7 +4,8 @@
 #   compare.sh <label>
 #   e.g. compare.sh notraces
 #
-# Env: VERSIONS ("go java"), BLOCKS (2), USERS ("128 256"), APPS (1), GAP (75), and ROUNDS_DIR as in round.sh
+# Env: CLUSTER (minikube), or eks
+#      VERSIONS ("go java"), BLOCKS (2), USERS ("128 256"), APPS (1, on EKS 3), GAP (75), and ROUNDS_DIR as in round.sh
 #      GO_RUNS (4)       runs per user count
 #      JAVA_RUNS (7 4)   the same: the first user count's include the JVM's warm-up
 # About 25 minutes per block with the defaults. Leave the machine alone meanwhile.
@@ -23,7 +24,7 @@ switch_off go; switch_off java
 recorded=()
 for block in $(seq "${BLOCKS:-2}"); do
   for version in ${VERSIONS:-go java}; do
-    switch_on "$version" "${APPS:-1}"
+    switch_on "$version" "${APPS:-}"
     sleep 40
     n=0
     for users in ${USERS:-128 256}; do
@@ -36,4 +37,4 @@ for block in $(seq "${BLOCKS:-2}"); do
     switch_off "$version"
   done
 done
-python3 "$here/summary.py" --averages "${recorded[@]}"
+python3 "$here/summary.py" --averages "${recorded[@]}" # the rounds have saved what they need from Prometheus

@@ -3,6 +3,7 @@
 # Builds the committed code (HEAD) of GO_REPO (../wsgw next to this repo) from a temporary copy that has been changed, puts
 # the binaries into the deployed images, and deploys those until the script ends.
 
+only_on_minikube
 go_repo=${GO_REPO:-$here/../../../wsgw}
 declare -A deployment=([gateway]=wsgw [app]=wsgw-e2e-app)
 declare -A main=([gateway]=cmd [app]=test/e2e/app/cmd)

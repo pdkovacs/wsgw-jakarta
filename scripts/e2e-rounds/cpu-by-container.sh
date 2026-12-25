@@ -7,6 +7,7 @@
 set -euo pipefail
 version=${1:?go or java}; users=${2:?user count}
 source "$(dirname "$0")/cluster.sh"
+only_on_minikube
 tmp=$(mktemp -d); trap 'rm -r "$tmp"' EXIT
 
 on_node='

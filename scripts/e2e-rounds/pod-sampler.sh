@@ -1,5 +1,5 @@
-# Runs inside a pod. First line: "pid <this process>", for stopping it.
-# Then one line per second:
+# Runs inside a pod, with the seconds between the samples as its argument. First line: "pid <this process>", for stopping it.
+# Then one line per sample:
 #   1 time, 2 sockets in TIME_WAIT, 3 connections opened, 4 failed connection attempts,
 #   5 listen-queue overflows, 6 retried connection attempts,
 #   7 CPU time the container has used (µs), 8 its memory without the page cache (bytes),
@@ -17,5 +17,5 @@ while :; do
     END                { printf "%s %d %d %d %d %d %.0f %.0f %.0f %.0f\n",
                            time, time_wait, opened, failed, overflows, retries, cpu, memory, busy, all }
   ' /proc/net/sockstat /proc/net/snmp /proc/net/netstat /sys/fs/cgroup/cpu.stat /sys/fs/cgroup/memory.stat /proc/stat
-  sleep 1
+  sleep "${1:-1}"
 done
