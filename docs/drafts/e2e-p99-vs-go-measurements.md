@@ -895,7 +895,7 @@ users, switched these off (`OTEL_TRACES_SAMPLER=always_off` in all three parts, 
 
 ### How it was measured
 
-The script is now in the repo: `scripts/e2e-rounds/rounds/round.sh`. It handles several app instances, and records each pod's CPU
+The script is now in the Go repo: [test/e2e/rounds/rounds/round.sh](https://github.com/pdkovacs/wsgw/blob/main/test/e2e/rounds/rounds/round.sh). It handles several app instances, and records each pod's CPU
 time and memory. The memory is the peak without the page cache, added up over the pods. The CPU time per push in the pods
 covers the whole run, connecting included, until 5 s after the last push. The CPU time of the whole machine covers only the
 time from the first push to the last one, minus what the machine uses when idle. It is sampled once per second, so it is
@@ -1091,7 +1091,7 @@ and then one without, averages of runs 2-4, with the slowest and the fastest:
 
 ### Repeating it
 
-From `scripts/e2e-rounds` (see its [README](../../scripts/e2e-rounds/README.md)), with the Go version deployed and running:
+From `scripts/e2e-rounds` (see its [README](https://github.com/pdkovacs/wsgw-jakarta/blob/be4ded5/scripts/e2e-rounds/README.md)), with the Go version deployed and running:
 
 ```
 ./profile-go.sh 128
@@ -1163,7 +1163,7 @@ All 38 runs finished without errors, and every message was delivered.
 
 ### Repeating it
 
-From `scripts/e2e-rounds/rounds`, with both versions deployed: `./compare.sh bglogs`
+From [test/e2e/rounds](https://github.com/pdkovacs/wsgw/tree/main/test/e2e/rounds)`/rounds` of the Go repo, with both versions deployed: `./compare.sh bglogs`
 
 <details><summary>All runs</summary>
 
