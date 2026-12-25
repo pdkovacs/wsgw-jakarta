@@ -11,8 +11,8 @@
 #   go tool trace <app|gateway>-trace.out
 set -euo pipefail
 users=${1:?user count}; runs=${2:-5}
-source "$(dirname "$0")/cluster.sh"
-source "$here/changed-go.sh"
+source "$(dirname "$0")/../rounds/cluster.sh"
+source "$(dirname "$0")/changed-go.sh"
 out=$rounds_dir/$(date +%m%d-%H%M)-profile-go-$users
 mkdir -p "$out"
 

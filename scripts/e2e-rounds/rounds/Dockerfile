@@ -1,4 +1,4 @@
-# The scripts, for running them as a Job in the EKS cluster: see remote.sh
+# The scripts, for running them as a Job in the EKS cluster: see ../eks/remote.sh
 FROM amazon/aws-cli:2.44.8 AS aws
 FROM registry.k8s.io/kubectl:v1.36.8 AS kubectl
 
@@ -8,7 +8,6 @@ COPY --from=aws /usr/local/aws-cli /usr/local/aws-cli
 COPY --from=kubectl /bin/kubectl /usr/local/bin/kubectl
 RUN ln -s /usr/local/aws-cli/v2/current/bin/aws /usr/local/bin/aws
 WORKDIR /e2e-rounds
-COPY cluster.sh compare.sh round.sh zone-latency.sh pod-sampler.sh push-filter.awk summary.py ./
-COPY job/run.sh job/kubeconfig.yaml job/
-ENV KUBECONFIG=/e2e-rounds/job/kubeconfig.yaml
-CMD ["job/run.sh"]
+COPY . .
+ENV KUBECONFIG=/e2e-rounds/kubeconfig.yaml
+CMD ["./job.sh"]

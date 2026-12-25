@@ -895,7 +895,7 @@ users, switched these off (`OTEL_TRACES_SAMPLER=always_off` in all three parts, 
 
 ### How it was measured
 
-The script is now in the repo: `scripts/e2e-rounds/round.sh`. It handles several app instances, and records each pod's CPU
+The script is now in the repo: `scripts/e2e-rounds/rounds/round.sh`. It handles several app instances, and records each pod's CPU
 time and memory. The memory is the peak without the page cache, added up over the pods. The CPU time per push in the pods
 covers the whole run, connecting included, until 5 s after the last push. The CPU time of the whole machine covers only the
 time from the first push to the last one, minus what the machine uses when idle. It is sampled once per second, so it is
@@ -1163,7 +1163,7 @@ All 38 runs finished without errors, and every message was delivered.
 
 ### Repeating it
 
-From `scripts/e2e-rounds`, with both versions deployed: `./compare.sh bglogs`
+From `scripts/e2e-rounds/rounds`, with both versions deployed: `./compare.sh bglogs`
 
 <details><summary>All runs</summary>
 

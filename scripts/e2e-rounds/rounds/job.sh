@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # What the Job does in the cluster: compare.sh, with everything it records going to S3, and then it stops the nodes.
-# remote.sh starts it.
+# ../eks/remote.sh starts it.
 #
 # Env: RUN, LABEL    this run's directory in S3, and the label for compare.sh
 #      RESULTS       where in S3
 #      KEEP_NODES    if set, the nodes go on, until the timer of eks-up stops them
 #      and compare.sh's settings
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")"
 export CLUSTER=eks ROUNDS_DIR=/rounds
 source ./cluster.sh
 exec > >(tee -a "$ROUNDS_DIR/log.txt") 2>&1

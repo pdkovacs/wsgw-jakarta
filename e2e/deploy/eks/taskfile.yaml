@@ -7,7 +7,7 @@ vars:
   REPO:
     sh: git rev-parse --show-toplevel
   AWS_DIR: "{{.REPO}}/../wsgw/test/e2e/deploy/aws"
-  ROUNDS: "{{.REPO}}/scripts/e2e-rounds/remote.sh"
+  ROUNDS: "{{.REPO}}/scripts/e2e-rounds/eks/remote.sh"
 
 tasks:
   eks-push:
@@ -16,7 +16,7 @@ tasks:
       - '"{{.AWS_DIR}}/ecr/push.sh" java/wsgw "{{.REPO}}/wsgw" task -d "{{.REPO}}/wsgw" package'
       - '"{{.AWS_DIR}}/ecr/push.sh" java/app "{{.REPO}}/e2e/app" task -d "{{.REPO}}/e2e/app" package'
       - '"{{.AWS_DIR}}/ecr/push.sh" java/driver "{{.REPO}}/e2e/driver" task -d "{{.REPO}}/e2e/driver" package'
-      - '"{{.AWS_DIR}}/ecr/push.sh" rounds "{{.REPO}}/scripts/e2e-rounds" true'
+      - '"{{.AWS_DIR}}/ecr/push.sh" rounds "{{.REPO}}/scripts/e2e-rounds/rounds" true'
   eks-deploy:
     desc: Deploy this version to the EKS cluster, switched off. Needs eks-push first
     cmds:

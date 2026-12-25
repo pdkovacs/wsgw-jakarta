@@ -24,7 +24,7 @@ minikube or, with `CLUSTER=eks`, on the EKS cluster of the `wsgw` repo. The resu
    task image-all && task k8s-all NAMESPACE=wsgw-e2e E2EAPP_SCALE=1 E2EDRV_SCALE=1 TRACES=off
    ```
 
-2. `./compare.sh <label>`: the versions take turns, in two blocks of 128 and 256 users, about 50 minutes in all. It puts the
+2. `rounds/compare.sh <label>`: the versions take turns, in two blocks of 128 and 256 users, about 50 minutes in all. It puts the
    scales back at the end, and prints the averages.
 
 A difference counts if it shows up in every block, and is larger than the one between blocks.
@@ -69,27 +69,44 @@ What is different on EKS:
   part of its pod's: about four times as much as on minikube.
 - **`node gw`, `node app`, `node cl`** in the summary show which node was full while pushing. The gateway's has to be, and the
   others not, for a result to be about the gateway. `node` and `node µs/push` are about the gateway's node only.
-- **The app's log is read by a pod on its node** (`node-tools.yaml`, in the namespace `wsgw-rounds`), which `round.sh` deploys.
+- **The app's log is read by a pod on its node** (`eks/node-tools.yaml`, in the namespace `wsgw-rounds`), which `round.sh` deploys.
 - **Watch the timer** that stops the nodes: `task e2e:eks-extend` in the `wsgw` repo restarts it.
 
-`cpu-by-container.sh`, `profile-go.sh` and `with-go-patch.sh` work on minikube only.
-
 ## The scripts
+
+They are in three directories, by where they run:
+
+**`rounds/`: the measuring itself.** Runs on this machine, for minikube or EKS, or as a Job in the EKS cluster: the directory is
+exactly what the image contains.
 
 | Script | What it does |
 |---|---|
 | `compare.sh` | Blocks of rounds, the versions in turns |
 | `round.sh` | One round: several runs of the version that is running, recorded into a directory of its own |
-| `remote.sh` | Runs `compare.sh` as a Job in the EKS cluster. The tasks `eks-rounds*` use it |
 | `zone-latency.sh` | On EKS: the network's round trip between the nodes |
 | `summary.py` | The recorded rounds as a table, or with `--averages` one line per round |
+| `job.sh` | What the Job runs: `zone-latency.sh` and `compare.sh`, the uploads to S3, and stopping the nodes |
+
+`cluster.sh`, `pod-sampler.sh`, `push-filter.awk`, `kubeconfig.yaml` and `Dockerfile` are parts of these.
+
+**`eks/`: starting the Job from this machine.**
+
+| Script | What it does |
+|---|---|
+| `remote.sh` | Starts, follows and cancels the Job, and fetches the results. The tasks `eks-rounds*` use it |
+
+`job.yaml`, `rights.yaml` and `node-tools.yaml` are what it deploys.
+
+**`minikube/`: looking inside**, on minikube only.
+
+| Script | What it does |
+|---|---|
 | `cpu-by-container.sh` | Where the machine's CPU time goes in a run, monitoring included |
 | `profile-go.sh` | CPU, blocking and mutex profiles, and execution traces, of the Go gateway and app |
-| `with-go-patch.sh` | Runs any of these with a patched Go version, without touching its repo |
+| `with-go-patch.sh` | Runs any of the scripts with a patched Go version, without touching its repo |
 | `patches/go-async-logs.patch` | The Go version writes its logs from a background goroutine. For Go commit `26b10c0`; later versions do so themselves |
 
-Each script's settings are in the comment at its top. `cluster.sh`, `changed-go.sh`, `pod-sampler.sh`,
-`push-filter.awk`, `node-tools.yaml`, `Dockerfile` and `job/` are parts of the others.
+`changed-go.sh` is a part of these. Each script's settings are in the comment at its top.
 
 ## How the numbers come about
 

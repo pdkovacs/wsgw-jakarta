@@ -3,6 +3,7 @@
 #
 # Env: CLUSTER   minikube (default) or eks, the cluster of `task e2e:eks-up` in the wsgw repo
 
+# This directory, also for the scripts in the others
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 rounds_dir=${ROUNDS_DIR:-$HOME/claude-conversations/wsgw-jakarta/rounds}
 
@@ -118,7 +119,7 @@ tools="kubectl --context $context -n wsgw-rounds"
 prepare_push_logs() {
   [ "$CLUSTER" = eks ] || return 0
   # The Job may not deploy it: these pods can read the nodes' files. remote.sh has done it already.
-  in_cluster || $tools apply -f "$here/node-tools.yaml" > /dev/null
+  in_cluster || $tools apply -f "$here/../eks/node-tools.yaml" > /dev/null
   $tools rollout status daemonset/node-tools --timeout=180s | tail -1
 }
 tools_pod_on() { $tools get pods -l app=node-tools --field-selector="spec.nodeName=$1" -o jsonpath='{.items[0].metadata.name}'; }

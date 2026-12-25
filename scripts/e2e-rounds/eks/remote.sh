@@ -12,8 +12,9 @@
 #      GO_REPO        the wsgw repo (next to this one)
 set -euo pipefail
 export CLUSTER=eks
-source "$(dirname "$0")/cluster.sh"
-source "${GO_REPO:-$here/../../../wsgw}/test/e2e/deploy/aws/profile.sh"
+eks_dir=$(cd "$(dirname "$0")" && pwd)
+source "$eks_dir/../rounds/cluster.sh"
+source "${GO_REPO:-$here/../../../../wsgw}/test/e2e/deploy/aws/profile.sh"
 
 # Has to be the prefix that wsgw's test/e2e/deploy/aws/eks-admin/main.tf allows
 results=s3://bitkit.click-tf-state/wsgw/e2etest/results
@@ -58,8 +59,8 @@ start() {
   done
   $tools create configmap rounds-settings --dry-run=client -o yaml "--from-literal=RUN=$run" "--from-literal=LABEL=$label" \
     "--from-literal=RESULTS=$results" "--from-literal=AWS_REGION=$AWS_REGION" "${settings[@]}" | $tools apply -f - > /dev/null
-  kubectl --context "$context" apply -f "$here/job/rights.yaml" > /dev/null
-  sed -e "s|ECR_REGISTRY/|$registry/|" -e "s|:GIT_COMMIT|:$tag|" "$here/job/job.yaml" | $tools apply -f - > /dev/null
+  kubectl --context "$context" apply -f "$eks_dir/rights.yaml" > /dev/null
+  sed -e "s|ECR_REGISTRY/|$registry/|" -e "s|:GIT_COMMIT|:$tag|" "$eks_dir/job.yaml" | $tools apply -f - > /dev/null
 
   if ! wait_until_uploaded; then
     echo "The Job didn't start properly:" >&2

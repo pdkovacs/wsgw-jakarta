@@ -4,7 +4,7 @@
 # the binaries into the deployed images, and deploys those until the script ends.
 
 only_on_minikube
-go_repo=${GO_REPO:-$here/../../../wsgw}
+go_repo=${GO_REPO:-$here/../../../../wsgw}
 declare -A deployment=([gateway]=wsgw [app]=wsgw-e2e-app)
 declare -A main=([gateway]=cmd [app]=test/e2e/app/cmd)
 declare -A binary=([gateway]=/opt/wsgw/wsgw [app]=/bin/wsgw-e2e-app)

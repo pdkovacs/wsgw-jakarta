@@ -6,7 +6,7 @@
 # The version has to be running, warmed up. Counts from the start of the run until 14 s after the driver's answer.
 set -euo pipefail
 version=${1:?go or java}; users=${2:?user count}
-source "$(dirname "$0")/cluster.sh"
+source "$(dirname "$0")/../rounds/cluster.sh"
 only_on_minikube
 tmp=$(mktemp -d); trap 'rm -r "$tmp"' EXIT
 
