@@ -48,6 +48,19 @@ public class TestRunner {
         return testRun.getTestRunId();
     }
 
+    /**
+     * Returns when the run is over, whatever its outcome. At once if it already is.
+     */
+    public void waitForTestRun(String testRunId) throws InterruptedException {
+        TestRun toWaitFor;
+        synchronized (this) {
+            toWaitFor = testRun;
+        }
+        if (toWaitFor != null && toWaitFor.getTestRunId().equals(testRunId)) {
+            toWaitFor.waitForEnd();
+        }
+    }
+
     public void stopTestRun(boolean expectRunning) throws InterruptedException {
         TestRun toStop;
         synchronized (this) {

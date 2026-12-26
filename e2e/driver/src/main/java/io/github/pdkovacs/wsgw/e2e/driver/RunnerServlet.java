@@ -26,7 +26,8 @@ public class RunnerServlet extends HttpServlet {
     }
 
     private static final String HELP = """
-            POST /run starts a test run and answers 202 with the run's id.
+            POST /run starts a test run and answers 202 with the run's id. With wait=true, it answers when the run is
+            over, whatever its outcome, with 200 and the id.
 
             Query parameters:
               user-count            required; number of users, 1..number of configured credentials
@@ -34,6 +35,7 @@ public class RunnerServlet extends HttpServlet {
               timeout               optional; Go style (30s, 5m, 1h30m, 250ms) or ISO-8601 (PT5M); default: 5s
               message-send-chunk-size
                                     optional; messages sent per chunk, default: 1
+              wait                  optional; true or false, default: false
 
             Examples (credentials as configured in E2EDRV_PASSWORD_CREDENTIALS):
               curl -i -u test:test -X POST 'http://HOST:8080/run?user-count=1'
@@ -91,17 +93,31 @@ public class RunnerServlet extends HttpServlet {
             return;
         }
 
+        final String waitParam = req.getParameter("wait");
+        if (waitParam != null && !waitParam.equals("true") && !waitParam.equals("false")) {
+            badRequest(resp, "wait must be true or false");
+            return;
+        }
+
         try {
             String runId = testRunner.createStartTestRun(
                     new PerRunParams(userCount, messageCount, messageSendChunkSize, timeout));
+            int status = HttpServletResponse.SC_ACCEPTED;
+            if ("true".equals(waitParam)) {
+                testRunner.waitForTestRun(runId);
+                status = HttpServletResponse.SC_OK;
+            }
             resp.setContentType("text/plain");
             resp.setCharacterEncoding("UTF-8");
-            resp.setStatus(HttpServletResponse.SC_ACCEPTED);
+            resp.setStatus(status);
             resp.getWriter().write(runId);
         } catch (IllegalArgumentException e) {
             badRequest(resp, e.getMessage());
         } catch (IllegalStateException e) {
             resp.sendError(HttpServletResponse.SC_CONFLICT, e.getMessage());
+        } catch (InterruptedException e) { // while waiting for the run
+            Thread.currentThread().interrupt();
+            resp.sendError(HttpServletResponse.SC_SERVICE_UNAVAILABLE, "The driver is stopping");
         } catch (Exception e) {
             logger.error("Exception in RunnerServlet", e);
             resp.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);

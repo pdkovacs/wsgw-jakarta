@@ -79,6 +79,23 @@ class RunnerServletTest {
         assertThat(requestedCounts).hasValue(new Counts(2, 7));
     }
 
+    @Test
+    void answersWhileTheRunIsStillGoingOn() throws Exception {
+        assertThat(post("user-count=2&timeout=30s").statusCode()).isEqualTo(202);
+        assertThat(post("user-count=2&timeout=30s").statusCode()).isEqualTo(409);
+    }
+
+    @Test
+    void answersWhenTheRunIsOverIfAskedToWait() throws Exception {
+        // Nothing can be delivered here, so the run ends with its timeout
+        var response = post("user-count=2&timeout=500ms&wait=true");
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).isNotBlank();
+        // Another one can start at once
+        assertThat(post("user-count=2&timeout=30s").statusCode()).isEqualTo(202);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {
             "",
@@ -89,7 +106,8 @@ class RunnerServletTest {
             "user-count=2&message-count=",
             "user-count=2&message-count=0",
             "user-count=2&timeout=soon",
-            "user-count=2&timeout=5"
+            "user-count=2&timeout=5",
+            "user-count=2&wait=maybe"
     })
     void rejectsInvalidCounts(String query) throws Exception {
         assertThat(post(query).statusCode()).isEqualTo(400);
@@ -101,7 +119,7 @@ class RunnerServletTest {
                 HttpResponse.BodyHandlers.ofString());
 
         assertThat(response.statusCode()).isEqualTo(200);
-        assertThat(response.body()).contains("user-count", "message-count", "timeout", "message-send-chunk-size", "curl");
+        assertThat(response.body()).contains("user-count", "message-count", "timeout", "message-send-chunk-size", "wait", "curl");
         assertThat(requestedCounts).hasValue(null);
     }
 

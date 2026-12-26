@@ -156,6 +156,13 @@ public class TestRun implements Runnable {
     }
 
 
+    /**
+     * Returns when the run is over, whatever its outcome.
+     */
+    void waitForEnd() throws InterruptedException {
+        testRunThread.join();
+    }
+
     public void stop() throws InterruptedException {
         testRunThread.interrupt();
         if (!testRunThread.join(STOP_JOIN_TIMEOUT)) {
