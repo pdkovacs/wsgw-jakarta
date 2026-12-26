@@ -55,6 +55,7 @@ public class TestRun implements Runnable {
     private final PasswordCredentials senderCredentials;
     private final Monitoring monitoring;
     private final DeliveryTracker deliveryTracker = new DeliveryTracker();
+    private final DeliveryTimes deliveryTimes = new DeliveryTimes();
     private final Map<String, Receiver> receivers = new ConcurrentHashMap<>();
     private final Runnable onDone;
 
@@ -136,6 +137,7 @@ public class TestRun implements Runnable {
         } catch (Exception e) {
             iLogger.error("Exception occurred while {}: {}", stage, deliveryTracker.getResult(), e);
         } finally {
+            deliveryTimes.summarize().ifPresent(summary -> monitoring.recordDeliverySummary().accept(summary, testRunId));
             try {
                 closeSessions();
             } finally {
@@ -170,7 +172,7 @@ public class TestRun implements Runnable {
             for (var user : testUsers) {
                 attempts.add(connecting.submit(() -> {
                     try {
-                        var receiver = new Receiver(httpClient, wsgwServer, user, deliveryTracker, monitoring, testRunId);
+                        var receiver = new Receiver(httpClient, wsgwServer, user, deliveryTracker, deliveryTimes, monitoring, testRunId);
                         receiver.connectAndListen();
                         receivers.put(user.username(), receiver);
                         return null;

@@ -1,11 +1,14 @@
 package io.github.pdkovacs.wsgw.e2e.driver;
 
+import io.github.pdkovacs.wsgw.e2e.driver.service.DeliverySummary;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.DistributionSummary;
+import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.Meter;
 import io.micrometer.core.instrument.MeterRegistry;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
@@ -20,7 +23,8 @@ public record Monitoring (
         Consumer<String> incOutstandingMsgNotFoundCount,
         Consumer<String> incMsgTextMismatchCounter,
         BiConsumer<Duration, String> recordDeliveryDurationMs,
-        BiConsumer<Duration, String> recordDeliveryDurationUs
+        BiConsumer<Duration, String> recordDeliveryDurationUs,
+        BiConsumer<DeliverySummary, String> recordDeliverySummary
 ) {
     private static final String RUN_ID_TAG = "runId";
 
@@ -35,7 +39,7 @@ public record Monitoring (
      */
     public static Monitoring noop() {
         return new Monitoring((count, runId) -> {}, runId -> {}, runId -> {}, runId -> {}, runId -> {},
-                (duration, runId) -> {}, (duration, runId) -> {});
+                (duration, runId) -> {}, (duration, runId) -> {}, (summary, runId) -> {});
     }
 
     /**
@@ -66,7 +70,26 @@ public record Monitoring (
                 runId -> notFound.withTag(RUN_ID_TAG, runId).increment(),
                 runId -> textMismatch.withTag(RUN_ID_TAG, runId).increment(),
                 (duration, runId) -> deliveryMs.withTag(RUN_ID_TAG, runId).record(duration.toNanos() / 1_000_000.0),
-                (duration, runId) -> deliveryUs.withTag(RUN_ID_TAG, runId).record(duration.toNanos() / 1_000.0));
+                (duration, runId) -> deliveryUs.withTag(RUN_ID_TAG, runId).record(duration.toNanos() / 1_000.0),
+                (summary, runId) -> {
+                    // Set once, when the run is over. The names already have the unit that Prometheus would append
+                    secondsGauge(registry, "ws.e2e.test.run.first.delivery.timestamp.seconds",
+                            "When the run's first message arrived, in Unix time", runId, unixSeconds(summary.first()));
+                    secondsGauge(registry, "ws.e2e.test.run.last.delivery.timestamp.seconds",
+                            "When the run's last message arrived, in Unix time", runId, unixSeconds(summary.last()));
+                    secondsGauge(registry, "ws.e2e.test.run.stalled.seconds",
+                            "How long no message arrived between the first and the last one: all gaps of 10 ms or more",
+                            runId, summary.stalled().toNanos() / 1e9);
+                });
+    }
+
+    private static double unixSeconds(Instant instant) {
+        return instant.getEpochSecond() + instant.getNano() / 1e9;
+    }
+
+    private static void secondsGauge(MeterRegistry registry, String name, String description, String runId, double value) {
+        // The supplier form keeps a strong reference: otherwise, the value would be garbage collected
+        Gauge.builder(name, () -> value).description(description).baseUnit("s").tag(RUN_ID_TAG, runId).register(registry);
     }
 
     private static Meter.MeterProvider<Counter> counter(MeterRegistry registry, String name, String description) {

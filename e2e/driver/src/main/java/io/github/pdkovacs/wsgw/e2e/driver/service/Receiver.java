@@ -25,18 +25,20 @@ public class Receiver implements Runnable {
     private final PasswordCredentials credentials;
     private final WsClient wsClient;
     private final DeliveryTracker outstandingMessages;
+    private final DeliveryTimes deliveryTimes;
     private final Monitoring monitoring;
     private final String runId;
     private final CtxLogger iLogger;
 
     private Thread runnerThread;
 
-    public Receiver(HttpClient httpClient, String wsgwServer,
-                    PasswordCredentials credentials,
-                    DeliveryTracker outstandingMessages, Monitoring monitoring, String runId) {
+    Receiver(HttpClient httpClient, String wsgwServer,
+             PasswordCredentials credentials,
+             DeliveryTracker outstandingMessages, DeliveryTimes deliveryTimes, Monitoring monitoring, String runId) {
         this.credentials = credentials;
         this.wsClient = new WsClient(httpClient, wsgwServer, msgFromApp);
         this.outstandingMessages = outstandingMessages;
+        this.deliveryTimes = deliveryTimes;
         this.monitoring = monitoring;
         this.runId = runId;
         iLogger = logger.with(LogKeys.RUN_ID, runId).with(LogKeys.USER, credentials.username());
@@ -100,6 +102,8 @@ public class Receiver implements Runnable {
                 mLogger.with("deliveryDuration", deliveryDuration).debug("extra slow");
             }
 
+            // Before markDelivered: the last one ends the run, which then summarizes the times
+            deliveryTimes.add(receivedAt);
             outstandingMessages.markDelivered(msgFromApp.id(), credentials.username());
 
             monitoring.recordDeliveryDurationMs().accept(deliveryDuration, runId);
