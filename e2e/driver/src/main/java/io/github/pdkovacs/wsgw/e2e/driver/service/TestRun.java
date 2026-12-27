@@ -42,7 +42,11 @@ public class TestRun implements Runnable {
      */
     private static final int ALL_RECIPIENTS_UP_TO = 10;
 
-    private static final Duration SEND_MESSAGE_CHUNK_TIMEOUT = Duration.ofSeconds(5);
+    /**
+     * The app only answers when it has pushed the whole chunk, which takes several seconds when the gateway is at its limit.
+     * The same as in the Go driver, so that both versions are measured alike.
+     */
+    private static final Duration SEND_MESSAGE_CHUNK_TIMEOUT = Duration.ofSeconds(90);
     private static final Duration STOP_JOIN_TIMEOUT = Duration.ofSeconds(30);
 
     private final CtxLogger iLogger;
